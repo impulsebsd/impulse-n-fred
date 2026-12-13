@@ -185,10 +185,11 @@ export interface PenguinDraw {
 
 export function drawPenguin(ctx: CanvasRenderingContext2D, d: PenguinDraw): void {
   const look = skinLook(d.skin, d.who);
-  const h = d.ppu * 1.2;
+  // ~1.6× the previous on-screen size so the pair reads on a phone.
+  const h = d.ppu * 1.92;
   const w = h / PHI;
   ctx.save();
-  ctx.translate(d.x, d.y + d.ppu * 0.05);
+  ctx.translate(d.x, d.y - d.ppu * 0.28);
 
   ctx.save();
   ctx.globalAlpha = 0.28;
@@ -202,15 +203,16 @@ export function drawPenguin(ctx: CanvasRenderingContext2D, d: PenguinDraw): void
     ctx.save();
     ctx.strokeStyle = look.scarf;
     ctx.lineCap = 'round';
-    ctx.lineWidth = Math.max(2, d.ppu * 0.07);
+    ctx.lineWidth = Math.max(3, d.ppu * 0.12);
     ctx.beginPath();
-    ctx.moveTo(0, -h * 0.18);
+    ctx.moveTo(0, -h * 0.12);
+    const originY = d.y - d.ppu * 0.28;
     for (let i = 0; i < d.scarfCount; i++) {
-      ctx.lineTo(d.scarfX[i] - d.x, d.scarfY[i] - (d.y + d.ppu * 0.05));
+      ctx.lineTo(d.scarfX[i] - d.x, d.scarfY[i] - originY);
     }
     ctx.stroke();
     ctx.strokeStyle = look.scarfDeep;
-    ctx.lineWidth = Math.max(1, d.ppu * 0.025);
+    ctx.lineWidth = Math.max(1.5, d.ppu * 0.04);
     ctx.stroke();
     ctx.restore();
   }
@@ -274,6 +276,22 @@ export function drawPenguin(ctx: CanvasRenderingContext2D, d: PenguinDraw): void
   }
   ctx.fill();
 
+  // Rim light along the crown so the body separates from the grove.
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 246, 230, 0.72)';
+  ctx.lineWidth = Math.max(2, w * 0.07);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(-w * 0.02, -h * 0.18, w * 0.4, -2.55, -0.35);
+  ctx.stroke();
+  ctx.strokeStyle = look.glow;
+  ctx.globalAlpha = d.glow ? 0.55 : 0.28;
+  ctx.lineWidth = Math.max(1.5, w * 0.04);
+  ctx.beginPath();
+  ctx.arc(-w * 0.02, -h * 0.18, w * 0.46, -2.4, -0.55);
+  ctx.stroke();
+  ctx.restore();
+
   if (d.grabTint > 0.02) {
     ctx.save();
     ctx.globalAlpha = Math.min(0.45, d.grabTint * 0.5);
@@ -290,6 +308,17 @@ export function drawPenguin(ctx: CanvasRenderingContext2D, d: PenguinDraw): void
   ctx.fill();
 
   drawMotif(ctx, look, w, h, d.time, d.glow);
+
+  ctx.fillStyle = look.scarf;
+  ctx.beginPath();
+  ctx.ellipse(0.02 * w, -h * 0.16, w * 0.46, h * 0.09, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = look.scarfDeep;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.05, -h * 0.14);
+  ctx.quadraticCurveTo(w * 0.34, -h * 0.02, w * 0.12, h * 0.08);
+  ctx.quadraticCurveTo(w * 0.02, -h * 0.04, w * 0.05, -h * 0.14);
+  ctx.fill();
 
   if (look.ears) {
     ctx.fillStyle = look.bodyLo;
@@ -311,26 +340,41 @@ export function drawPenguin(ctx: CanvasRenderingContext2D, d: PenguinDraw): void
 
   ctx.fillStyle = look.beak;
   ctx.beginPath();
-  ctx.moveTo(w * 0.28, -h * 0.22);
-  ctx.quadraticCurveTo(w * 0.62, -h * 0.16, w * 0.3, -h * 0.08);
-  ctx.closePath();
+  ctx.moveTo(w * 0.22, -h * 0.26);
+  ctx.quadraticCurveTo(w * 0.72, -h * 0.2, w * 0.28, -h * 0.12);
+  ctx.quadraticCurveTo(w * 0.4, -h * 0.16, w * 0.22, -h * 0.26);
+  ctx.fill();
+  ctx.fillStyle = '#c47a32';
+  ctx.beginPath();
+  ctx.moveTo(w * 0.26, -h * 0.16);
+  ctx.quadraticCurveTo(w * 0.58, -h * 0.12, w * 0.3, -h * 0.08);
+  ctx.quadraticCurveTo(w * 0.34, -h * 0.13, w * 0.26, -h * 0.16);
   ctx.fill();
 
   const blink = Math.sin(d.time * 0.7 + (d.who === 'p1' ? 0 : 1.3)) > 0.97;
+  ctx.fillStyle = '#1a2430';
+  ctx.beginPath();
+  ctx.ellipse(w * 0.14, -h * 0.3, w * 0.13, blink ? w * 0.02 : w * 0.14, 0, 0, Math.PI * 2);
+  ctx.fill();
   ctx.fillStyle = GROVE.cream;
   ctx.beginPath();
-  ctx.ellipse(w * 0.16, -h * 0.28, w * 0.09, blink ? w * 0.02 : w * 0.1, 0, 0, Math.PI * 2);
+  ctx.ellipse(w * 0.14, -h * 0.3, w * 0.11, blink ? w * 0.015 : w * 0.12, 0, 0, Math.PI * 2);
   ctx.fill();
   if (!blink) {
     ctx.fillStyle = GROVE.ink;
     ctx.beginPath();
-    ctx.arc(w * 0.18, -h * 0.28, w * 0.045, 0, Math.PI * 2);
+    ctx.arc(w * 0.17, -h * 0.29, w * 0.055, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(w * 0.19, -h * 0.32, w * 0.022, 0, Math.PI * 2);
+    ctx.arc(w * 0.145, -h * 0.27, w * 0.012, 0, Math.PI * 2);
     ctx.fill();
     if (d.glow) {
       ctx.fillStyle = look.glow;
-      ctx.globalAlpha = 0.85;
+      ctx.globalAlpha = 0.9;
       ctx.beginPath();
-      ctx.arc(w * 0.2, -h * 0.3, w * 0.02, 0, Math.PI * 2);
+      ctx.arc(w * 0.2, -h * 0.33, w * 0.028, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = 1;
     }
