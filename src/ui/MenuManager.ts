@@ -615,6 +615,8 @@ export class MenuManager {
   private lastCtx: MenuRenderContext | null = null;
   private disposed = false;
   private readonly coachRoot: HTMLDivElement;
+  private coachObserver: ResizeObserver | null = null;
+  private toastObserver: MutationObserver | null = null;
   private coachBuilt = false;
   private forceCoach = false;
 
@@ -664,6 +666,15 @@ export class MenuManager {
     this.coachRoot.setAttribute('role', 'dialog');
     this.coachRoot.setAttribute('aria-label', 'How to climb');
     this.container.appendChild(this.coachRoot);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.coachObserver = new ResizeObserver(() => this.placeToasts());
+      this.coachObserver.observe(this.coachRoot);
+    }
+    const toastStack = this.container.querySelector('.kf-toast-stack');
+    if (toastStack && typeof MutationObserver !== 'undefined') {
+      this.toastObserver = new MutationObserver(() => this.placeToasts());
+      this.toastObserver.observe(toastStack, { childList: true });
+    }
 
     this.folderInput = document.createElement('input');
     this.folderInput.type = 'file';
@@ -1824,6 +1835,7 @@ export class MenuManager {
   private syncCoach(ctx: MenuRenderContext): void {
     const show = this.forceCoach || (this.screen === 'playing' && !ctx.save.tutorialSeen);
     this.coachRoot.classList.toggle('is-hidden', !show);
+    this.placeToasts();
     if (!show) return;
     if (this.coachBuilt) return;
     this.coachBuilt = true;
@@ -1838,7 +1850,7 @@ export class MenuManager {
         <li><b>N-Fred</b> — arrows and Enter, or let AI follow</li>
         <li><b>Impulse launch</b> — stretch the rope, then jump</li>
         <li>Large buttons cover jump, grab, anchor, pull, flag, and bird</li>
-        <li>Pause sits under the altitude. Pinch-zoom stays off</li>
+        <li>Pause, Bird, and Emote sit along the top. Pinch-zoom stays off</li>
       </ul>`;
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -1853,6 +1865,20 @@ export class MenuManager {
     });
     card.appendChild(btn);
     this.coachRoot.appendChild(card);
+    this.placeToasts();
+  }
+
+  /** Keep achievement toasts under the tutorial card so the two never share a box. */
+  private placeToasts(): void {
+    const toast = this.container.querySelector('.kf-toast-stack');
+    if (!(toast instanceof HTMLElement)) return;
+    const coachOpen = !this.coachRoot.classList.contains('is-hidden') && this.coachRoot.offsetHeight > 8;
+    if (!coachOpen) {
+      toast.style.top = '';
+      return;
+    }
+    const gap = 10;
+    toast.style.top = `${this.coachRoot.offsetTop + this.coachRoot.offsetHeight + gap}px`;
   }
 
   dispose(): void {
@@ -1861,6 +1887,8 @@ export class MenuManager {
     this.metaScreens.dispose();
     this.uiRoot.remove();
     this.drawerRoot.remove();
+    this.coachObserver?.disconnect();
+    this.toastObserver?.disconnect();
     this.coachRoot.remove();
     this.folderInput.remove();
   }
