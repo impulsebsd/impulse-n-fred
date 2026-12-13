@@ -112,12 +112,13 @@ export function injectImpulsePolish(): void {
   -webkit-overflow-scrolling: touch;
 }
 .kf-toast-stack {
-  top: max(72px, calc(env(safe-area-inset-top) + 64px));
+  top: calc(env(safe-area-inset-top) + 62px);
   bottom: auto;
   left: 50%;
   right: auto;
   transform: translateX(-50%);
-  z-index: 28;
+  z-index: 34;
+  max-width: min(320px, calc(100vw - 24px));
 }
 .kf-toast {
   border-radius: 16px;
@@ -128,15 +129,24 @@ export function injectImpulsePolish(): void {
 }
 @media (orientation: portrait) {
   .kf-touch-top-bar {
-    top: auto;
-    bottom: calc(env(safe-area-inset-bottom) + 214px);
+    top: max(6px, env(safe-area-inset-top));
+    bottom: auto;
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    z-index: 26;
+  }
+  .kf-coach {
+    top: calc(env(safe-area-inset-top) + 58px);
+  }
+  .kf-toast-stack {
+    top: calc(env(safe-area-inset-top) + 62px);
   }
 }
 .kf-coach {
   position: absolute;
   z-index: 36;
   left: 50%;
-  top: max(64px, calc(env(safe-area-inset-top) + 52px));
+  top: max(64px, calc(env(safe-area-inset-top) + 58px));
   transform: translateX(-50%);
   width: min(440px, calc(100% - 24px));
   pointer-events: none;
@@ -184,7 +194,17 @@ export function injectImpulsePolish(): void {
     top: max(4px, env(safe-area-inset-top));
     bottom: auto;
   }
-  .kf-touch-cluster-left, .kf-touch-cluster-right { opacity: 0.82; }
+  .kf-touch-cluster-left { opacity: 0.78; }
+  .kf-touch-action-btn.kf-touch-action-jump {
+    opacity: 1;
+    background: linear-gradient(180deg, #ffe0a3, #f4b7c6);
+    color: #1a1208;
+    border: 2px solid #fff8ee;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.45);
+    box-shadow: 0 0 0 1px rgba(16, 36, 26, 0.55), 0 4px 12px rgba(0, 0, 0, 0.28);
+  }
   .kf-logo { font-size: 28px; }
   .kf-mandala { display: none; }
   .kf-coach { top: 8px; }

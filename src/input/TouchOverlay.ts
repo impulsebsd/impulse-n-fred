@@ -268,8 +268,8 @@ function injectTouchStyles(): void {
   .kf-joystick-knob { width: 30px; height: 30px; margin: -15px 0 0 -15px; }
   .kf-touch-cluster-left, .kf-touch-cluster-right {
     bottom: max(4px, env(safe-area-inset-bottom));
-    opacity: 0.82;
   }
+  .kf-touch-cluster-left { opacity: 0.78; }
   .kf-touch-cluster-left { left: max(6px, env(safe-area-inset-left)); }
   .kf-touch-cluster-right { right: max(6px, env(safe-area-inset-right)); }
   .kf-touch-action-grid {
@@ -283,10 +283,17 @@ function injectTouchStyles(): void {
     background: rgba(16, 36, 26, 0.38);
     border-color: rgba(232, 201, 122, 0.35);
   }
-  .kf-touch-action-jump {
-    min-height: 36px;
-    font-size: 12px;
-    opacity: 0.88;
+  .kf-touch-action-btn.kf-touch-action-jump {
+    min-height: 38px;
+    font-size: 13px;
+    font-weight: 800;
+    opacity: 1;
+    color: #1a1208;
+    background: linear-gradient(180deg, #ffe0a3, #f4b7c6);
+    border: 2px solid #fff8ee;
+    letter-spacing: 0.05em;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.4);
+    box-shadow: 0 0 0 1px rgba(16, 36, 26, 0.5);
   }
   .kf-touch-pill {
     min-height: 30px;

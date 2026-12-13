@@ -1048,7 +1048,11 @@ export class SacredRenderer implements RendererModulePort {
   private drawHud(state: SimState, settings: RenderSettings, fps?: number): void {
     const ctx = this.ctx;
     const d = this.dpr;
-    const top = !this.portraitPhone && this.compact ? Math.round(58 * d) : Math.round(14 * d);
+    const top = this.portraitPhone
+      ? Math.round(58 * d)
+      : this.compact
+        ? Math.round(58 * d)
+        : Math.round(14 * d);
     const alt = `${Math.max(0, Math.round(state.altitude))}m`;
     ctx.save();
     ctx.font = `700 ${Math.round(22 * d)}px Syne, Outfit, sans-serif`;
