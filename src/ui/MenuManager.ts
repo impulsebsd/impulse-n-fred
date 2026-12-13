@@ -1,0 +1,1867 @@
+// ============================================================================
+// Krunked & Fred — Pixel UI Overlay, Meta Screen Router & F9 Playtest Drawer
+// 100% navigable via Keyboard, Mouse, and Gamepad (D-Pad/Stick + A/B/Start/LB/RB).
+// Clean-room Krunked & Fred branding only.
+// ============================================================================
+
+import {
+  CATALOG_COUNTS,
+  PALETTE,
+  type AssistSettings,
+  type BiomeId,
+  type DebugMetrics,
+  type EmoteType,
+  type GameMode,
+  type InputGlyphStyle,
+  type MenuScreen,
+  type PackSource,
+  type SaveData,
+  type SimState,
+  type TargetFps,
+  type TouchMode,
+} from '../contracts';
+import { JUKEBOX_TRACK_CATALOG } from '../data/catalogs';
+import type { MenuNavAction } from '../input/KeyboardDriver';
+import type { OnlineCoopStatusSnapshot } from '../net';
+import {
+  MetaScreens,
+  type MetaArtProvider,
+  type MetaRenderContext,
+  type ToastNotification,
+} from './MetaScreens';
+
+export type { MetaArtProvider, ToastNotification };
+
+export interface MenuCallbacks {
+  onStartMode(mode: GameMode, timeTrialIndex?: number): void;
+  onStartSignalSpire(withAi: boolean): void;
+  onContinue(): void;
+  onResume(): void;
+  onRespawnAtBase(): void;
+  onQuitToTitle(): void;
+  onSetScreen(screen: MenuScreen): void;
+  onUpdateSave(mutator: (data: SaveData) => void): void;
+  onSetPackSource(source: PackSource): void;
+  onLoadCustomPackFiles(files: FileList | File[]): Promise<boolean>;
+  onSetAssist(partial: Partial<AssistSettings>): void;
+  onWarpToZone(zone: BiomeId): void;
+  onBreakBossChain(): void;
+  onStepTicks(count: number): void;
+  onResetSave(): void;
+  onOpenOnlineCoop(role: 'host' | 'client', channelName: string): void;
+  onCreateWebRtcOffer(): Promise<string>;
+  onAcceptWebRtcAnswer(answerCode: string): Promise<void>;
+  onAcceptWebRtcOffer(offerCode: string): Promise<string>;
+  onDisconnectOnline(): void;
+  onTriggerEmote(who: 'p1' | 'p2', emote: EmoteType): void;
+  onUnlockAudio(): void;
+  onUiSound(kind: 'move' | 'confirm' | 'cancel' | 'toggle'): void;
+  onPlayAgain(): void;
+}
+
+export interface MenuRenderContext {
+  save: SaveData;
+  simState: SimState;
+  metrics: DebugMetrics;
+  hash: string;
+  glyphStyle: InputGlyphStyle;
+  hasCustomPack: boolean;
+  packStatusText: string;
+  inActiveRun: boolean;
+  onlineStatus: OnlineCoopStatusSnapshot;
+}
+
+interface MenuItemDef {
+  id: string;
+  label: string;
+  sublabel?: string;
+  valueText?: string;
+  sliderRatio?: number;
+  variant?: 'default' | 'primary' | 'danger' | 'pill';
+  onActivate?: () => void;
+  onStep?: (dir: -1 | 1) => void;
+}
+
+const UI_STYLE_ID = 'krunked-ui-styles';
+const TARGET_FPS_OPTIONS: readonly TargetFps[] = [30, 60, 120];
+const TOUCH_MODE_OPTIONS: readonly TouchMode[] = ['auto', 'off', 'on'];
+const TOUCH_MODE_LABELS: Record<TouchMode, string> = {
+  auto: 'Auto [Touch-Only]',
+  off: 'Always Off',
+  on: 'Always On',
+};
+
+function getFooterPrompt(glyph: InputGlyphStyle, screen: MenuScreen): string {
+  if (glyph === 'touch') {
+    return 'TAP AN OPTION TO SELECT  •  TAP TABS OR VALUES TO ADJUST';
+  }
+  const hasTabs =
+    screen === 'skin_closet' ||
+    screen === 'achievements' ||
+    screen === 'online_lobby' ||
+    screen === 'controls_remap' ||
+    screen === 'manual' ||
+    screen === 'album';
+  const hasAdjust = screen === 'options' || screen === 'skin_closet';
+
+  if (glyph === 'xbox') {
+    if (hasTabs) return '[D-PAD / LS] Move   [A] Select   [LB / RB] Tabs   [B] Back';
+    return hasAdjust
+      ? '[D-PAD / LS] Move   [A] Select   [◀ ▶] Adjust   [B] Back'
+      : '[D-PAD / LS] Move   [A] Select   [B] Back   [START] Pause';
+  }
+  if (glyph === 'playstation') {
+    if (hasTabs) return '[D-PAD / LS] Move   [✕] Select   [L1 / R1] Tabs   [○] Back';
+    return hasAdjust
+      ? '[D-PAD / LS] Move   [✕] Select   [◀ ▶] Adjust   [○] Back'
+      : '[D-PAD / LS] Move   [✕] Select   [○] Back   [OPTIONS] Pause';
+  }
+  if (glyph === 'switch') {
+    if (hasTabs) return '[D-PAD / LS] Move   [B] Select   [L / R] Tabs   [A] Back';
+    return hasAdjust
+      ? '[D-PAD / LS] Move   [B] Select   [◀ ▶] Adjust   [A] Back'
+      : '[D-PAD / LS] Move   [B] Select   [A] Back   [+] Pause';
+  }
+  if (hasTabs) {
+    return '[↑↓←→ / WASD] Move   [ENTER / SPACE] Select   [Q / E] Tabs   [ESC] Back';
+  }
+  return hasAdjust
+    ? '[↑↓ / W S] Move   [ENTER / SPACE] Select   [←→ / A D] Adjust   [ESC] Back'
+    : '[↑↓ / W S] Move   [ENTER / SPACE] Select   [ESC] Back   [F9] Dev Drawer';
+}
+
+function injectUiStyles(): void {
+  if (typeof document === 'undefined') return;
+  if (document.getElementById(UI_STYLE_ID)) return;
+
+  const style = document.createElement('style');
+  style.id = UI_STYLE_ID;
+  style.textContent = `
+@keyframes kf-logo-bob {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes kf-subtitle-pulse {
+  0%, 100% { opacity: 0.85; letter-spacing: 2px; }
+  50% { opacity: 1; letter-spacing: 2.8px; }
+}
+
+.kf-ui-root {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  font-family: 'Courier New', Courier, monospace;
+  color: ${PALETTE.BELLY_WHITE};
+  pointer-events: auto;
+}
+
+.kf-ui-root.is-hidden {
+  display: none;
+  pointer-events: none;
+}
+
+.kf-ui-root.screen-title {
+  background: linear-gradient(
+    180deg,
+    rgba(19, 18, 58, 0.52) 0%,
+    rgba(19, 18, 58, 0.14) 50%,
+    rgba(19, 18, 58, 0.72) 100%
+  );
+  justify-content: space-between;
+  padding: 20px 18px 14px;
+}
+
+.kf-ui-root.screen-modal {
+  background: rgba(19, 18, 58, 0.72);
+}
+
+.kf-title-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.kf-logo {
+  font-size: clamp(26px, 5.6vw, 52px);
+  font-weight: 900;
+  letter-spacing: 3px;
+  line-height: 1;
+  text-transform: uppercase;
+  animation: kf-logo-bob 2.6s ease-in-out infinite;
+  text-shadow:
+    3px 3px 0 ${PALETTE.OUTLINE},
+    -2px -2px 0 ${PALETTE.OUTLINE},
+    2px -2px 0 ${PALETTE.OUTLINE},
+    -2px 2px 0 ${PALETTE.OUTLINE},
+    0 6px 0 ${PALETTE.OUTLINE};
+}
+
+.kf-logo-k { color: ${PALETTE.KRUNKED_SCARF}; }
+.kf-logo-amp { color: ${PALETTE.BEAK_BRIGHT}; }
+.kf-logo-f { color: ${PALETTE.FRED_SCARF}; }
+
+.kf-subtitle {
+  font-size: clamp(10px, 1.7vw, 13px);
+  font-weight: 700;
+  color: ${PALETTE.SNOW_LIGHT};
+  text-transform: uppercase;
+  text-shadow: 2px 2px 0 ${PALETTE.OUTLINE};
+  animation: kf-subtitle-pulse 3.2s ease-in-out infinite;
+}
+
+.kf-panel {
+  width: min(560px, 94vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  background: rgba(19, 18, 58, 0.94);
+  border: 3px solid ${PALETTE.OUTLINE};
+  box-shadow:
+    inset 0 0 0 2px ${PALETTE.CLIFF_MID},
+    0 6px 0 ${PALETTE.OUTLINE};
+  padding: 15px 16px 12px;
+  gap: 10px;
+}
+
+.kf-title-card {
+  width: min(430px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: rgba(19, 18, 58, 0.86);
+  border: 3px solid ${PALETTE.OUTLINE};
+  box-shadow:
+    inset 0 0 0 2px ${PALETTE.CLIFF_DARK},
+    0 5px 0 ${PALETTE.OUTLINE};
+  padding: 12px;
+}
+
+.kf-panel-title {
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 1.8px;
+  text-transform: uppercase;
+  color: ${PALETTE.BELLY_WHITE};
+  text-shadow: 2px 2px 0 ${PALETTE.OUTLINE};
+  border-bottom: 2px solid ${PALETTE.CLIFF_DARK};
+  padding-bottom: 7px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.kf-panel-note {
+  font-size: 11px;
+  color: ${PALETTE.SNOW_LIGHT};
+  line-height: 1.4;
+}
+
+.kf-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+  max-height: 54vh;
+  padding-right: 4px;
+}
+
+.kf-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  background: rgba(43, 29, 65, 0.9);
+  color: ${PALETTE.BELLY_WHITE};
+  border: 2px solid ${PALETTE.OUTLINE};
+  box-shadow: inset 0 0 0 1px rgba(109, 88, 183, 0.45);
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  transition: background 60ms linear, transform 60ms linear;
+}
+
+.kf-menu-item.variant-primary {
+  background: rgba(209, 22, 81, 0.88);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+.kf-menu-item.variant-pill {
+  background: rgba(31, 51, 71, 0.92);
+  border-color: ${PALETTE.OUTLINE};
+  box-shadow: inset 0 0 0 1px ${PALETTE.LAB_CYAN};
+  font-size: 11px;
+  padding: 7px 11px;
+}
+
+.kf-menu-item.variant-danger {
+  background: rgba(129, 11, 61, 0.85);
+}
+
+.kf-menu-item.is-selected {
+  background: ${PALETTE.CLIFF_MID};
+  border-color: ${PALETTE.BELLY_WHITE};
+  box-shadow:
+    inset 0 0 0 2px ${PALETTE.BEAK_BRIGHT},
+    0 2px 0 ${PALETTE.OUTLINE};
+  transform: translateX(3px);
+}
+
+.kf-menu-item.variant-primary.is-selected {
+  background: ${PALETTE.KRUNKED_SCARF};
+}
+
+.kf-item-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kf-item-cursor {
+  width: 12px;
+  color: ${PALETTE.BEAK_BRIGHT};
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.kf-item-labels {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kf-item-sub {
+  font-size: 10px;
+  color: ${PALETTE.SNOW_LIGHT};
+  font-weight: 400;
+}
+
+.kf-item-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  color: ${PALETTE.SNOW_LIGHT};
+  font-size: 11px;
+}
+
+.kf-slider-track {
+  width: 74px;
+  height: 10px;
+  background: ${PALETTE.OUTLINE};
+  border: 1px solid ${PALETTE.CLIFF_MID};
+  padding: 1px;
+  display: flex;
+}
+
+.kf-slider-fill {
+  height: 100%;
+  background: ${PALETTE.FRED_SCARF};
+}
+
+.kf-stats-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.kf-stat-box {
+  background: rgba(43, 29, 65, 0.85);
+  border: 2px solid ${PALETTE.OUTLINE};
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.kf-stat-label {
+  font-size: 10px;
+  color: ${PALETTE.SNOW_LIGHT};
+  text-transform: uppercase;
+}
+
+.kf-stat-value {
+  font-size: 15px;
+  font-weight: 900;
+  color: ${PALETTE.BELLY_WHITE};
+}
+
+.kf-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  border: 2px solid ${PALETTE.OUTLINE};
+  text-transform: uppercase;
+}
+
+.kf-badge-gold {
+  background: ${PALETTE.BEAK_BRIGHT};
+  color: ${PALETTE.OUTLINE};
+}
+
+.kf-badge-muted {
+  background: ${PALETTE.CLIFF_DARK};
+  color: ${PALETTE.SNOW_LIGHT};
+}
+
+.kf-footer {
+  margin-top: 2px;
+  padding: 5px 10px;
+  background: rgba(19, 18, 58, 0.88);
+  border: 2px solid ${PALETTE.OUTLINE};
+  font-size: 10.5px;
+  font-weight: 700;
+  color: ${PALETTE.SNOW_LIGHT};
+  text-align: center;
+  letter-spacing: 0.4px;
+}
+
+.kf-online-input {
+  width: 100%;
+  padding: 8px 10px;
+  background: ${PALETTE.OUTLINE};
+  color: ${PALETTE.BELLY_WHITE};
+  border: 2px solid ${PALETTE.CLIFF_MID};
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* ---- F9 Dev Playtest Drawer ---- */
+.kf-dev-drawer {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  bottom: 8px;
+  width: min(300px, 92vw);
+  z-index: 40;
+  background: rgba(19, 18, 58, 0.95);
+  border: 3px solid ${PALETTE.OUTLINE};
+  box-shadow:
+    inset 0 0 0 2px ${PALETTE.LAB_CYAN},
+    0 6px 0 ${PALETTE.OUTLINE};
+  color: ${PALETTE.BELLY_WHITE};
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 10px;
+  gap: 9px;
+  pointer-events: auto;
+}
+
+.kf-dev-drawer.is-hidden {
+  display: none;
+  pointer-events: none;
+}
+
+.kf-drawer-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 2px solid ${PALETTE.CLIFF_DARK};
+  padding-bottom: 6px;
+  font-weight: 900;
+  font-size: 12px;
+  color: ${PALETTE.LAB_CYAN};
+  letter-spacing: 1px;
+}
+
+.kf-drawer-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.kf-drawer-heading {
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+  color: ${PALETTE.BEAK_BRIGHT};
+  letter-spacing: 1px;
+}
+
+.kf-drawer-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 8px;
+  background: rgba(34, 32, 52, 0.85);
+  border: 1px solid ${PALETTE.CLIFF_DARK};
+  padding: 6px;
+  font-size: 10px;
+}
+
+.kf-drawer-metric-wide {
+  grid-column: 1 / -1;
+}
+
+.kf-drawer-btn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+
+.kf-drawer-btn-grid.cols-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.kf-drawer-btn {
+  padding: 6px 5px;
+  background: ${PALETTE.CLIFF_DARK};
+  color: ${PALETTE.BELLY_WHITE};
+  border: 2px solid ${PALETTE.OUTLINE};
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  text-transform: uppercase;
+}
+
+.kf-drawer-btn:hover {
+  background: ${PALETTE.CLIFF_MID};
+}
+
+.kf-drawer-btn.is-active {
+  background: ${PALETTE.FRED_SCARF};
+  color: ${PALETTE.OUTLINE};
+  border-color: ${PALETTE.BELLY_WHITE};
+}
+
+.kf-drawer-btn.is-danger {
+  background: ${PALETTE.KRUNKED_SCARF_DARK};
+}
+
+.kf-drawer-btn.is-accent {
+  background: ${PALETTE.LAB_WALL};
+  border-color: ${PALETTE.LAB_CYAN};
+  color: ${PALETTE.LAB_CYAN};
+}
+`;
+  document.head.appendChild(style);
+}
+
+function continueModeLabel(mode: GameMode): string {
+  switch (mode) {
+    case 'signal_spire':
+      return 'Signal Spire';
+    case 'coop_mountain':
+      return 'Co-Op Mountain';
+    case 'solo_jeff':
+      return 'Solo with Jeff';
+    case 'solo_ai':
+      return 'AI N-Fred';
+    case 'lab_dlc':
+      return 'Laboratory';
+    case 'time_trial':
+      return 'Time Trial';
+    case 'online_coop':
+      return 'Online';
+  }
+}
+
+const RETURNABLE_META_SCREENS: ReadonlySet<MenuScreen> = new Set([
+  'options',
+  'assist_menu',
+  'skin_closet',
+  'album',
+  'manual',
+  'jukebox',
+  'achievements',
+  'controls_remap',
+]);
+
+export class MenuManager {
+  private readonly container: HTMLElement;
+  private readonly callbacks: MenuCallbacks;
+  private readonly metaScreens: MetaScreens;
+
+  private readonly uiRoot: HTMLDivElement;
+  private readonly drawerRoot: HTMLDivElement;
+  private readonly folderInput: HTMLInputElement;
+
+  private screen: MenuScreen = 'title';
+  private returnScreen: MenuScreen = 'title';
+  private controlsReturnScreen: MenuScreen = 'options';
+  private selectedIndex = 0;
+  private currentItems: MenuItemDef[] = [];
+  private currentItemElements: HTMLButtonElement[] = [];
+
+  private drawerOpen = false;
+  private drawerBuilt = false;
+  private drawerTelemetryEls: Record<string, HTMLElement> = {};
+  private drawerAssistBtns: Partial<Record<keyof AssistSettings, HTMLButtonElement>> = {};
+  private drawerFpsBtns: Partial<Record<TargetFps, HTMLButtonElement>> = {};
+  private drawerPackBtn: HTMLButtonElement | null = null;
+
+  private lastCtx: MenuRenderContext | null = null;
+  private disposed = false;
+  private readonly coachRoot: HTMLDivElement;
+  private coachBuilt = false;
+  private forceCoach = false;
+
+  constructor(container: HTMLElement, callbacks: MenuCallbacks, artProvider?: MetaArtProvider) {
+    this.container = container;
+    this.callbacks = callbacks;
+
+    injectUiStyles();
+
+    this.uiRoot = document.createElement('div');
+    this.uiRoot.id = 'krunked-ui-overlay';
+    this.uiRoot.className = 'kf-ui-root screen-title';
+    this.container.appendChild(this.uiRoot);
+
+    this.metaScreens = new MetaScreens(
+      this.container,
+      {
+        onBack: () => this.handleBackAction(),
+        onSetScreen: (screen) => this.callbacks.onSetScreen(screen),
+        onStartMode: (mode, ttIndex) => this.callbacks.onStartMode(mode, ttIndex),
+        onPlayAgain: () => this.callbacks.onPlayAgain(),
+        onQuitToTitle: () => this.callbacks.onQuitToTitle(),
+        onUpdateSave: (mutator) => this.callbacks.onUpdateSave(mutator),
+        onOpenOnlineCoop: (role, ch) => this.callbacks.onOpenOnlineCoop(role, ch),
+        onCreateWebRtcOffer: () => this.callbacks.onCreateWebRtcOffer(),
+        onAcceptWebRtcAnswer: (code) => this.callbacks.onAcceptWebRtcAnswer(code),
+        onAcceptWebRtcOffer: (code) => this.callbacks.onAcceptWebRtcOffer(code),
+        onDisconnectOnline: () => this.callbacks.onDisconnectOnline(),
+        onTriggerEmote: (who, emote) => this.callbacks.onTriggerEmote(who, emote),
+        onUnlockAudio: () => this.callbacks.onUnlockAudio(),
+        onUiSound: (kind) => this.callbacks.onUiSound(kind),
+        onRequestRerender: () => {
+          if (this.lastCtx) this.render(this.lastCtx);
+        },
+      },
+      artProvider,
+    );
+
+    this.drawerRoot = document.createElement('div');
+    this.drawerRoot.id = 'krunked-dev-drawer';
+    this.drawerRoot.className = 'kf-dev-drawer is-hidden';
+    this.drawerRoot.dataset.open = 'false';
+    this.container.appendChild(this.drawerRoot);
+
+    this.coachRoot = document.createElement('div');
+    this.coachRoot.className = 'kf-coach is-hidden';
+    this.coachRoot.setAttribute('role', 'dialog');
+    this.coachRoot.setAttribute('aria-label', 'How to climb');
+    this.container.appendChild(this.coachRoot);
+
+    this.folderInput = document.createElement('input');
+    this.folderInput.type = 'file';
+    this.folderInput.multiple = true;
+    this.folderInput.setAttribute('webkitdirectory', '');
+    this.folderInput.setAttribute('directory', '');
+    this.folderInput.style.display = 'none';
+    this.folderInput.addEventListener('change', () => {
+      const files = this.folderInput.files;
+      if (files && files.length > 0) {
+        void this.callbacks.onLoadCustomPackFiles(files);
+      }
+      this.folderInput.value = '';
+    });
+    this.container.appendChild(this.folderInput);
+  }
+
+  setMetaArtProvider(provider: MetaArtProvider | null): void {
+    this.metaScreens.setArtProvider(provider);
+  }
+
+  getScreen(): MenuScreen {
+    return this.screen;
+  }
+
+  isDrawerOpen(): boolean {
+    return this.drawerOpen;
+  }
+
+  isCapturingKey(): boolean {
+    return this.metaScreens.isCapturingKey();
+  }
+
+  showToast(toast: ToastNotification): void {
+    this.metaScreens.showToast(toast);
+  }
+
+  updateOnlineHud(status: OnlineCoopStatusSnapshot): void {
+    this.metaScreens.updateOnlineHud(status, this.screen);
+  }
+
+  toggleEmoteWheel(who: 'p1' | 'p2' = 'p1'): void {
+    if (this.screen !== 'playing') return;
+    this.metaScreens.toggleEmoteWheel(who);
+  }
+
+  closeEmoteWheel(): void {
+    this.metaScreens.closeEmoteWheel();
+  }
+
+  setScreen(screen: MenuScreen, ctx: MenuRenderContext): void {
+    if (screen === 'controls_remap') {
+      if (this.screen === 'options' || this.screen === 'paused' || this.screen === 'title') {
+        this.controlsReturnScreen = this.screen;
+      }
+    } else if (RETURNABLE_META_SCREENS.has(screen)) {
+      if (this.screen === 'paused' || this.screen === 'title') {
+        this.returnScreen = this.screen;
+      }
+    } else if (screen === 'title') {
+      this.returnScreen = 'title';
+      this.controlsReturnScreen = 'options';
+    }
+
+    const screenChanged = this.screen !== screen;
+    this.screen = screen;
+    if (screen !== 'playing') {
+      this.metaScreens.closeEmoteWheel();
+    }
+    if (screenChanged) {
+      this.selectedIndex = 0;
+      this.metaScreens.resetScreenFocus(screen, ctx.glyphStyle);
+    }
+    this.render(ctx);
+  }
+
+  toggleDrawer(open: boolean | undefined, ctx: MenuRenderContext): void {
+    const next = open === undefined ? !this.drawerOpen : open;
+    this.drawerOpen = next;
+    this.drawerRoot.classList.toggle('is-hidden', !next);
+    this.drawerRoot.dataset.open = next ? 'true' : 'false';
+    if (next) {
+      this.ensureDrawerBuilt();
+      this.updateDrawerTelemetry(ctx);
+    }
+  }
+
+  render(ctx: MenuRenderContext): void {
+    this.lastCtx = ctx;
+    this.metaScreens.updateOnlineHud(ctx.onlineStatus, this.screen);
+
+    if (this.drawerOpen) {
+      this.ensureDrawerBuilt();
+      this.updateDrawerTelemetry(ctx);
+    }
+
+    this.syncCoach(ctx);
+
+    if (this.screen === 'playing') {
+      this.uiRoot.className = 'kf-ui-root is-hidden';
+      this.uiRoot.innerHTML = '';
+      this.currentItems = [];
+      this.currentItemElements = [];
+      return;
+    }
+
+    this.uiRoot.innerHTML = '';
+    this.currentItems = [];
+    this.currentItemElements = [];
+
+    if (this.screen === 'title') {
+      this.renderTitleScreen(ctx);
+    } else {
+      this.renderModalScreen(ctx);
+    }
+
+    if (this.currentItems.length > 0) {
+      this.selectedIndex = Math.max(0, Math.min(this.selectedIndex, this.currentItems.length - 1));
+      this.applySelectionHighlight();
+    }
+  }
+
+  updateDrawerTelemetry(ctx: MenuRenderContext): void {
+    this.lastCtx = ctx;
+    this.metaScreens.updateOnlineHud(ctx.onlineStatus, this.screen);
+    if (!this.drawerOpen) return;
+    if (!this.drawerBuilt) {
+      this.ensureDrawerBuilt();
+    }
+    const setText = (key: string, val: string) => {
+      const el = this.drawerTelemetryEls[key];
+      if (el && el.textContent !== val) {
+        el.textContent = val;
+      }
+    };
+    setText('fps', `${Math.round(ctx.metrics.fps)} / ${ctx.metrics.targetFps} FPS`);
+    setText('simHz', `${ctx.metrics.simHz} Hz`);
+    setText('tick', String(ctx.metrics.tick));
+    setText('alt', `${ctx.metrics.altitude.toFixed(1)}m (Max ${ctx.metrics.maxAltitude.toFixed(1)}m)`);
+    setText('biome', ctx.metrics.biome.toUpperCase());
+    setText('entities', String(ctx.metrics.entities));
+    setText('hash', ctx.hash);
+    setText(
+      'input',
+      `Pads: ${ctx.metrics.gamepadCount} | Touch: ${ctx.metrics.touchVisible ? 'ON' : 'OFF'}`,
+    );
+    setText('online', ctx.onlineStatus.summaryString.toUpperCase());
+
+    const assistKeys: (keyof AssistSettings)[] = [
+      'infiniteJumps',
+      'pullingRope',
+      'checkPoints',
+      'betterGrab',
+    ];
+    for (const k of assistKeys) {
+      const btn = this.drawerAssistBtns[k];
+      if (btn) btn.classList.toggle('is-active', ctx.simState.assist[k]);
+    }
+    for (const fps of TARGET_FPS_OPTIONS) {
+      const btn = this.drawerFpsBtns[fps];
+      if (btn) btn.classList.toggle('is-active', ctx.save.render.targetFps === fps);
+    }
+    if (this.drawerPackBtn) {
+      const isCustom = ctx.metrics.packSource === 'custom';
+      this.drawerPackBtn.textContent = isCustom ? 'PACK: CUSTOM ART' : 'PACK: BUILT-IN ART';
+      this.drawerPackBtn.classList.toggle('is-active', isCustom);
+    }
+  }
+
+  handleNavAction(action: MenuNavAction, ctx: MenuRenderContext): void {
+    this.lastCtx = ctx;
+    if (this.metaScreens.isCapturingKey()) {
+      return;
+    }
+
+    if (action === 'toggle_drawer') {
+      this.toggleDrawer(undefined, ctx);
+      this.callbacks.onUiSound('toggle');
+      return;
+    }
+
+    if (this.screen === 'playing') {
+      if (this.metaScreens.isEmoteWheelOpen()) {
+        this.metaScreens.handleEmoteWheelNav(action);
+        return;
+      }
+      if (action === 'pause') {
+        this.callbacks.onUiSound('toggle');
+        this.callbacks.onSetScreen('paused');
+        return;
+      }
+      if (action === 'tab_next') {
+        const who: 'p1' | 'p2' =
+          ctx.onlineStatus.active && ctx.onlineStatus.role === 'client' ? 'p2' : 'p1';
+        this.metaScreens.toggleEmoteWheel(who);
+        this.callbacks.onUiSound('toggle');
+        return;
+      }
+      return;
+    }
+
+    if (this.metaScreens.isManagedScreen(this.screen)) {
+      this.metaScreens.handleNavAction(this.screen, action, this.toMetaContext(ctx));
+      return;
+    }
+
+    const count = this.currentItems.length;
+    if (action === 'up' && count > 0) {
+      this.selectedIndex = (this.selectedIndex - 1 + count) % count;
+      this.applySelectionHighlight();
+      this.callbacks.onUiSound('move');
+      return;
+    }
+    if (action === 'down' && count > 0) {
+      this.selectedIndex = (this.selectedIndex + 1) % count;
+      this.applySelectionHighlight();
+      this.callbacks.onUiSound('move');
+      return;
+    }
+    if ((action === 'left' || action === 'tab_prev') && count > 0) {
+      const item = this.currentItems[this.selectedIndex];
+      if (item?.onStep) {
+        item.onStep(-1);
+        this.callbacks.onUiSound('toggle');
+      }
+      return;
+    }
+    if ((action === 'right' || action === 'tab_next') && count > 0) {
+      const item = this.currentItems[this.selectedIndex];
+      if (item?.onStep) {
+        item.onStep(1);
+        this.callbacks.onUiSound('toggle');
+      }
+      return;
+    }
+    if (action === 'confirm' && count > 0) {
+      const item = this.currentItems[this.selectedIndex];
+      if (item?.onActivate) {
+        this.callbacks.onUiSound('confirm');
+        item.onActivate();
+      } else if (item?.onStep) {
+        this.callbacks.onUiSound('toggle');
+        item.onStep(1);
+      }
+      return;
+    }
+    if (action === 'back' || action === 'pause') {
+      this.handleBackAction();
+    }
+  }
+
+  private handleBackAction(): void {
+    this.metaScreens.cancelKeyCapture();
+    if (this.screen === 'paused') {
+      this.callbacks.onUiSound('confirm');
+      this.callbacks.onResume();
+    } else if (this.screen === 'controls_remap') {
+      this.callbacks.onUiSound('cancel');
+      this.callbacks.onSetScreen(this.controlsReturnScreen);
+    } else if (RETURNABLE_META_SCREENS.has(this.screen)) {
+      this.callbacks.onUiSound('cancel');
+      this.callbacks.onSetScreen(this.returnScreen);
+    } else if (this.screen === 'time_trials' || this.screen === 'online_lobby') {
+      this.callbacks.onUiSound('cancel');
+      this.callbacks.onSetScreen('play_menu');
+    } else if (this.screen === 'victory') {
+      this.callbacks.onUiSound('cancel');
+      this.callbacks.onQuitToTitle();
+    } else if (this.screen !== 'title') {
+      this.callbacks.onUiSound('cancel');
+      this.callbacks.onSetScreen('title');
+    }
+  }
+
+  private renderTitleScreen(ctx: MenuRenderContext): void {
+    this.uiRoot.className = 'kf-ui-root screen-title';
+
+    const header = document.createElement('div');
+    header.className = 'kf-title-header';
+
+    const logo = document.createElement('div');
+    logo.className = 'kf-logo';
+    logo.innerHTML =
+      '<span class="kf-mandala" aria-hidden="true"></span><span class="kf-logo-k">IMPULSE</span><span class="kf-logo-link" aria-hidden="true"></span><span class="kf-logo-f">N-FRED</span>';
+
+    const subtitle = document.createElement('div');
+    subtitle.className = 'kf-subtitle';
+    subtitle.textContent = 'TWO PENGUINS · ONE LIVING ROPE · THE GROVE REMEMBERS';
+
+    header.appendChild(logo);
+    header.appendChild(subtitle);
+    this.uiRoot.appendChild(header);
+
+    const card = document.createElement('div');
+    card.className = 'kf-title-card';
+
+    const packActive = ctx.metrics.packSource === 'custom';
+    const trackMeta = JUKEBOX_TRACK_CATALOG[ctx.save.audio.jukeboxTrack];
+    const slot = ctx.save.continueSlot;
+    const items: MenuItemDef[] = [];
+    if (slot) {
+      items.push({
+        id: 'title-continue',
+        label: 'CONTINUE CLIMB',
+        sublabel: `${continueModeLabel(slot.mode)} · ${Math.round(slot.altitude)}m`,
+        variant: 'primary',
+        onActivate: () => this.callbacks.onContinue(),
+      });
+    }
+    items.push(
+      {
+        id: 'title-play',
+        label: 'PLAY EXPEDITION',
+        sublabel: 'Spire · Co-Op · Solo · Lab · Time Trials · Online',
+        variant: slot ? 'default' : 'primary',
+        onActivate: () => this.callbacks.onSetScreen('play_menu'),
+      },
+      {
+        id: 'title-how',
+        label: 'HOW TO CLIMB',
+        sublabel: 'Touch, keyboard, and the Impulse rope',
+        onActivate: () => {
+          this.forceCoach = true;
+          this.coachBuilt = false;
+          this.syncCoach(ctx);
+        },
+      },
+      {
+        id: 'title-skins',
+        label: 'SKIN CLOSET',
+        valueText: `${ctx.save.skins.p1} / ${ctx.save.skins.p2}`,
+        onActivate: () => this.callbacks.onSetScreen('skin_closet'),
+      },
+      {
+        id: 'title-album',
+        label: 'POLAROID ALBUM',
+        valueText: `${ctx.save.unlockedPhotos.length} / ${CATALOG_COUNTS.PHOTOS}`,
+        onActivate: () => this.callbacks.onSetScreen('album'),
+      },
+      {
+        id: 'title-manual',
+        label: 'FIELD MANUAL',
+        valueText: `${ctx.save.unlockedManual.length} / ${CATALOG_COUNTS.MANUAL_PAGES}`,
+        onActivate: () => this.callbacks.onSetScreen('manual'),
+      },
+      {
+        id: 'title-jukebox',
+        label: 'VILLAGE JUKEBOX',
+        valueText: trackMeta ? trackMeta.id : ctx.save.audio.jukeboxTrack,
+        onActivate: () => this.callbacks.onSetScreen('jukebox'),
+      },
+      {
+        id: 'title-achievements',
+        label: 'ACHIEVEMENTS',
+        valueText: `${ctx.save.unlockedAchievements.length} / ${CATALOG_COUNTS.ACHIEVEMENTS}`,
+        onActivate: () => this.callbacks.onSetScreen('achievements'),
+      },
+      {
+        id: 'title-assist',
+        label: 'ASSIST MODE',
+        valueText:
+          this.countActiveAssists(ctx.save.assist) > 0
+            ? `${this.countActiveAssists(ctx.save.assist)} ON`
+            : 'OFF',
+        onActivate: () => this.callbacks.onSetScreen('assist_menu'),
+      },
+      {
+        id: 'title-options',
+        label: 'OPTIONS & CONTROLS',
+        onActivate: () => this.callbacks.onSetScreen('options'),
+      },
+      {
+        id: 'title-pack-pill',
+        label: 'ART PACK',
+        sublabel: ctx.packStatusText,
+        valueText: packActive ? 'CUSTOM PACK' : 'BUILT-IN ART',
+        variant: 'pill',
+        onActivate: () => {
+          const next: PackSource = packActive ? 'builtin' : 'custom';
+          this.callbacks.onSetPackSource(next);
+        },
+        onStep: () => {
+          const next: PackSource = packActive ? 'builtin' : 'custom';
+          this.callbacks.onSetPackSource(next);
+        },
+      },
+    );
+
+    const listEl = this.buildItemList(items);
+    card.appendChild(listEl);
+    this.uiRoot.appendChild(card);
+
+    const footer = document.createElement('div');
+    footer.className = 'kf-footer';
+    footer.textContent = getFooterPrompt(ctx.glyphStyle, 'title');
+    this.uiRoot.appendChild(footer);
+  }
+
+  private renderModalScreen(ctx: MenuRenderContext): void {
+    this.uiRoot.className = 'kf-ui-root screen-modal';
+
+    const panel = document.createElement('div');
+    panel.className = 'kf-panel';
+
+    if (this.metaScreens.isManagedScreen(this.screen)) {
+      this.metaScreens.renderScreen(this.screen, panel, this.toMetaContext(ctx));
+      const footer = document.createElement('div');
+      footer.className = 'kf-footer';
+      footer.textContent = getFooterPrompt(ctx.glyphStyle, this.screen);
+      panel.appendChild(footer);
+      this.uiRoot.appendChild(panel);
+      return;
+    }
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'kf-panel-title';
+    let items: MenuItemDef[] = [];
+
+    switch (this.screen) {
+      case 'play_menu': {
+        titleEl.textContent = 'SELECT EXPEDITION';
+        panel.appendChild(titleEl);
+        const phone = typeof window !== 'undefined' && Math.min(window.innerWidth, window.innerHeight) < 700;
+        items = [
+          {
+            id: 'mode-spire',
+            label: 'Signal Spire',
+            sublabel: phone
+              ? 'Best with a friend, or use AI N-Fred below'
+              : 'New climb — taut-rope Impulse launches',
+            variant: 'primary',
+            onActivate: () => this.callbacks.onStartSignalSpire(false),
+          },
+          {
+            id: 'mode-spire-ai',
+            label: 'Signal Spire with AI N-Fred',
+            sublabel: 'Solo on a phone: you climb, N-Fred follows',
+            variant: phone ? 'primary' : 'default',
+            onActivate: () => this.callbacks.onStartSignalSpire(true),
+          },
+          {
+            id: 'mode-coop',
+            label: 'Local 2P Co-Op Mountain',
+            sublabel: 'Impulse & N-Fred tethered climb',
+            onActivate: () => this.callbacks.onStartMode('coop_mountain'),
+          },
+          {
+            id: 'mode-jeff',
+            label: 'Solo w/ Jeff',
+            sublabel: 'Carry & toss Jeff the trusty rock',
+            onActivate: () => this.callbacks.onStartMode('solo_jeff'),
+          },
+          {
+            id: 'mode-ai',
+            label: 'Solo with AI N-Fred',
+            sublabel: 'Full mountain with an automated partner',
+            onActivate: () => this.callbacks.onStartMode('solo_ai'),
+          },
+          {
+            id: 'mode-lab',
+            label: 'Laboratory DLC',
+            sublabel: 'Circuits, Tronchos, Lasers & Mech-Boss Bachicha',
+            onActivate: () => this.callbacks.onStartMode('lab_dlc'),
+          },
+          {
+            id: 'mode-tt',
+            label: 'Time Trials (TT1–TT10)',
+            sublabel: 'Beat Bronze, Silver, Gold & Platinum medal times',
+            onActivate: () => this.callbacks.onSetScreen('time_trials'),
+          },
+          {
+            id: 'mode-online',
+            label: 'Online P2P Co-Op',
+            sublabel: 'Instant Dual-Tab BroadcastChannel or WebRTC Room Code P2P',
+            onActivate: () => this.callbacks.onSetScreen('online_lobby'),
+          },
+          {
+            id: 'play-back',
+            label: 'Back',
+            onActivate: () => this.callbacks.onSetScreen('title'),
+          },
+        ];
+        break;
+      }
+
+      case 'paused': {
+        titleEl.textContent = 'PAUSED';
+        panel.appendChild(titleEl);
+        items = [
+          {
+            id: 'pause-resume',
+            label: 'Resume Climb',
+            variant: 'primary',
+            onActivate: () => this.callbacks.onResume(),
+          },
+          {
+            id: 'pause-respawn',
+            label: 'Respawn at Base',
+            onActivate: () => this.callbacks.onRespawnAtBase(),
+          },
+          {
+            id: 'pause-skins',
+            label: 'Skin Closet',
+            valueText: `${ctx.save.skins.p1} / ${ctx.save.skins.p2}`,
+            onActivate: () => this.callbacks.onSetScreen('skin_closet'),
+          },
+          {
+            id: 'pause-album',
+            label: 'Polaroid Album',
+            valueText: `${ctx.save.unlockedPhotos.length} / ${CATALOG_COUNTS.PHOTOS}`,
+            onActivate: () => this.callbacks.onSetScreen('album'),
+          },
+          {
+            id: 'pause-manual',
+            label: 'Field Manual',
+            valueText: `${ctx.save.unlockedManual.length} / ${CATALOG_COUNTS.MANUAL_PAGES}`,
+            onActivate: () => this.callbacks.onSetScreen('manual'),
+          },
+          {
+            id: 'pause-jukebox',
+            label: 'Jukebox',
+            valueText: ctx.save.audio.jukeboxTrack,
+            onActivate: () => this.callbacks.onSetScreen('jukebox'),
+          },
+          {
+            id: 'pause-achievements',
+            label: 'Achievements',
+            valueText: `${ctx.save.unlockedAchievements.length} / ${CATALOG_COUNTS.ACHIEVEMENTS}`,
+            onActivate: () => this.callbacks.onSetScreen('achievements'),
+          },
+          {
+            id: 'pause-controls',
+            label: 'Controls & Gamepad Remap',
+            onActivate: () => this.callbacks.onSetScreen('controls_remap'),
+          },
+          {
+            id: 'pause-assist',
+            label: 'Assist Mode',
+            valueText:
+              this.countActiveAssists(ctx.save.assist) > 0
+                ? `${this.countActiveAssists(ctx.save.assist)} ON`
+                : 'OFF',
+            onActivate: () => this.callbacks.onSetScreen('assist_menu'),
+          },
+          {
+            id: 'pause-options',
+            label: 'Options',
+            onActivate: () => this.callbacks.onSetScreen('options'),
+          },
+          {
+            id: 'pause-quit',
+            label: 'Quit to Title',
+            variant: 'danger',
+            onActivate: () => this.callbacks.onQuitToTitle(),
+          },
+        ];
+        break;
+      }
+
+      case 'options': {
+        titleEl.textContent = 'OPTIONS';
+        panel.appendChild(titleEl);
+        const s = ctx.save;
+        const cycleFps = (dir: -1 | 1) => {
+          const idx = TARGET_FPS_OPTIONS.indexOf(s.render.targetFps);
+          const next =
+            TARGET_FPS_OPTIONS[(idx + dir + TARGET_FPS_OPTIONS.length) % TARGET_FPS_OPTIONS.length];
+          this.callbacks.onUpdateSave((d) => {
+            d.render.targetFps = next;
+          });
+        };
+        const cycleTouch = (dir: -1 | 1) => {
+          const idx = TOUCH_MODE_OPTIONS.indexOf(s.render.touchMode);
+          const next =
+            TOUCH_MODE_OPTIONS[(idx + dir + TOUCH_MODE_OPTIONS.length) % TOUCH_MODE_OPTIONS.length];
+          this.callbacks.onUpdateSave((d) => {
+            d.render.touchMode = next;
+          });
+        };
+        const stepVol = (key: 'master' | 'music' | 'sfx', dir: -1 | 1) => {
+          this.callbacks.onUpdateSave((d) => {
+            const cur = Math.round(d.audio[key] * 10);
+            d.audio[key] = Math.max(0, Math.min(10, cur + dir)) / 10;
+          });
+        };
+        const togglePack = () => {
+          const next: PackSource = ctx.metrics.packSource === 'custom' ? 'builtin' : 'custom';
+          this.callbacks.onSetPackSource(next);
+        };
+
+        items = [
+          {
+            id: 'opt-controls-remap',
+            label: 'Controls & Gamepad Remap',
+            sublabel: 'Interactive key rebinding + Xbox/PS/Switch/Tesla pad map',
+            variant: 'primary',
+            onActivate: () => this.callbacks.onSetScreen('controls_remap'),
+          },
+          {
+            id: 'opt-fps',
+            label: 'Target FPS',
+            valueText: `${s.render.targetFps} FPS`,
+            onActivate: () => cycleFps(1),
+            onStep: cycleFps,
+          },
+          {
+            id: 'opt-snap',
+            label: 'Classic 50Hz Snap',
+            valueText: s.render.classic50HzSnap ? 'ON' : 'OFF',
+            onActivate: () =>
+              this.callbacks.onUpdateSave((d) => {
+                d.render.classic50HzSnap = !d.render.classic50HzSnap;
+              }),
+            onStep: () =>
+              this.callbacks.onUpdateSave((d) => {
+                d.render.classic50HzSnap = !d.render.classic50HzSnap;
+              }),
+          },
+          {
+            id: 'opt-glow',
+            label: 'Grove Glow',
+            sublabel: 'Spore light and sacred filigree',
+            valueText: s.render.groveGlow ? 'ON' : 'OFF',
+            onActivate: () =>
+              this.callbacks.onUpdateSave((d) => {
+                d.render.groveGlow = !d.render.groveGlow;
+              }),
+            onStep: () =>
+              this.callbacks.onUpdateSave((d) => {
+                d.render.groveGlow = !d.render.groveGlow;
+              }),
+          },
+          {
+            id: 'opt-tutorial',
+            label: 'Climb Tutorial',
+            valueText: s.tutorialSeen ? 'SEEN' : 'NEW',
+            onActivate: () => {
+              this.forceCoach = true;
+              this.coachBuilt = false;
+              this.callbacks.onUpdateSave((d) => {
+                d.tutorialSeen = false;
+              });
+            },
+          },
+          {
+            id: 'opt-shake',
+            label: 'Screen Shake',
+            valueText: s.render.screenShake ? 'ON' : 'OFF',
+            onActivate: () =>
+              this.callbacks.onUpdateSave((d) => {
+                d.render.screenShake = !d.render.screenShake;
+              }),
+            onStep: () =>
+              this.callbacks.onUpdateSave((d) => {
+                d.render.screenShake = !d.render.screenShake;
+              }),
+          },
+          {
+            id: 'opt-master',
+            label: 'Master Volume',
+            valueText: `${Math.round(s.audio.master * 100)}%`,
+            sliderRatio: s.audio.master,
+            onStep: (dir) => stepVol('master', dir),
+            onActivate: () => stepVol('master', 1),
+          },
+          {
+            id: 'opt-music',
+            label: 'Music Volume',
+            valueText: `${Math.round(s.audio.music * 100)}%`,
+            sliderRatio: s.audio.music,
+            onStep: (dir) => stepVol('music', dir),
+            onActivate: () => stepVol('music', 1),
+          },
+          {
+            id: 'opt-sfx',
+            label: 'SFX Volume',
+            valueText: `${Math.round(s.audio.sfx * 100)}%`,
+            sliderRatio: s.audio.sfx,
+            onStep: (dir) => stepVol('sfx', dir),
+            onActivate: () => stepVol('sfx', 1),
+          },
+          {
+            id: 'opt-mute',
+            label: 'Mute Audio',
+            valueText: s.audio.muted ? 'MUTED' : 'ACTIVE',
+            onActivate: () =>
+              this.callbacks.onUpdateSave((d) => {
+                d.audio.muted = !d.audio.muted;
+              }),
+            onStep: () =>
+              this.callbacks.onUpdateSave((d) => {
+                d.audio.muted = !d.audio.muted;
+              }),
+          },
+          {
+            id: 'opt-touch',
+            label: 'Touch Controls',
+            valueText: TOUCH_MODE_LABELS[s.render.touchMode],
+            onActivate: () => cycleTouch(1),
+            onStep: cycleTouch,
+          },
+          {
+            id: 'opt-pack',
+            label: 'Art Pack',
+            sublabel: ctx.packStatusText,
+            valueText: ctx.metrics.packSource === 'custom' ? 'Custom' : 'Built-In',
+            onActivate: togglePack,
+            onStep: togglePack,
+          },
+          {
+            id: 'opt-pack-folder',
+            label: 'Load Custom Pack Folder...',
+            sublabel: 'Pick local sprite/audio folder to load custom pack',
+            variant: 'pill',
+            onActivate: () => this.folderInput.click(),
+          },
+          {
+            id: 'opt-split-pad',
+            label: 'Split-Controller 1-Pad Co-Op',
+            valueText: s.gamepadSplitMode ? 'ON' : 'OFF',
+            onActivate: () =>
+              this.callbacks.onUpdateSave((d) => {
+                d.gamepadSplitMode = !d.gamepadSplitMode;
+              }),
+            onStep: () =>
+              this.callbacks.onUpdateSave((d) => {
+                d.gamepadSplitMode = !d.gamepadSplitMode;
+              }),
+          },
+          {
+            id: 'opt-grab-toggle',
+            label: 'Grab Toggle Mode',
+            valueText: s.grabToggleMode ? 'TOGGLE' : 'HOLD',
+            onActivate: () =>
+              this.callbacks.onUpdateSave((d) => {
+                d.grabToggleMode = !d.grabToggleMode;
+              }),
+            onStep: () =>
+              this.callbacks.onUpdateSave((d) => {
+                d.grabToggleMode = !d.grabToggleMode;
+              }),
+          },
+          {
+            id: 'opt-show-fps',
+            label: 'Show FPS',
+            valueText: s.render.showFps ? 'ON' : 'OFF',
+            onActivate: () =>
+              this.callbacks.onUpdateSave((d) => {
+                d.render.showFps = !d.render.showFps;
+              }),
+            onStep: () =>
+              this.callbacks.onUpdateSave((d) => {
+                d.render.showFps = !d.render.showFps;
+              }),
+          },
+          {
+            id: 'opt-back',
+            label: 'Back',
+            onActivate: () => this.callbacks.onSetScreen(this.returnScreen),
+          },
+        ];
+        break;
+      }
+
+      case 'assist_menu': {
+        titleEl.textContent = 'ASSIST MODE';
+        panel.appendChild(titleEl);
+
+        const note = document.createElement('div');
+        note.className = 'kf-panel-note';
+        note.textContent =
+          'Optional climbing aids to learn tricky sections. Complete a climb with all assists OFF to earn the No-Assist badge.';
+        panel.appendChild(note);
+
+        const a = ctx.save.assist;
+        const toggleAssist = (key: keyof AssistSettings) => {
+          this.callbacks.onSetAssist({ [key]: !a[key] });
+        };
+
+        items = [
+          {
+            id: 'assist-inf-jumps',
+            label: 'InfiniteJumps',
+            sublabel: 'Jump anytime in mid-air without touching ground',
+            valueText: a.infiniteJumps ? 'ON' : 'OFF',
+            onActivate: () => toggleAssist('infiniteJumps'),
+            onStep: () => toggleAssist('infiniteJumps'),
+          },
+          {
+            id: 'assist-pull-rope',
+            label: 'PullingRope',
+            sublabel: 'Hold Pull while grounded/anchored to reel your partner in',
+            valueText: a.pullingRope ? 'ON' : 'OFF',
+            onActivate: () => toggleAssist('pullingRope'),
+            onStep: () => toggleAssist('pullingRope'),
+          },
+          {
+            id: 'assist-checkpoints',
+            label: 'CheckPoints',
+            sublabel: 'Place a Flag [F] and hold Call Charlie [R] to fly back',
+            valueText: a.checkPoints ? 'ON' : 'OFF',
+            onActivate: () => toggleAssist('checkPoints'),
+            onStep: () => toggleAssist('checkPoints'),
+          },
+          {
+            id: 'assist-better-grab',
+            label: 'BetterGrab',
+            sublabel: 'Doubles wall-cling stamina (30s) & extends grab reach (1.2 u)',
+            valueText: a.betterGrab ? 'ON' : 'OFF',
+            onActivate: () => toggleAssist('betterGrab'),
+            onStep: () => toggleAssist('betterGrab'),
+          },
+          {
+            id: 'assist-back',
+            label: 'Back',
+            onActivate: () => this.callbacks.onSetScreen(this.returnScreen),
+          },
+        ];
+        break;
+      }
+
+      default: {
+        titleEl.textContent = this.screen.toUpperCase();
+        panel.appendChild(titleEl);
+        items = [
+          {
+            id: 'sub-back',
+            label: 'Back',
+            onActivate: () => this.callbacks.onSetScreen('title'),
+          },
+        ];
+        break;
+      }
+    }
+
+    const listEl = this.buildItemList(items);
+    panel.appendChild(listEl);
+
+    const footer = document.createElement('div');
+    footer.className = 'kf-footer';
+    footer.textContent = getFooterPrompt(ctx.glyphStyle, this.screen);
+    panel.appendChild(footer);
+
+    this.uiRoot.appendChild(panel);
+  }
+
+  private toMetaContext(ctx: MenuRenderContext): MetaRenderContext {
+    return {
+      save: ctx.save,
+      simState: ctx.simState,
+      glyphStyle: ctx.glyphStyle,
+      onlineStatus: ctx.onlineStatus,
+      returnScreen: this.returnScreen,
+    };
+  }
+
+  private buildItemList(items: MenuItemDef[]): HTMLDivElement {
+    this.currentItems = items;
+    this.currentItemElements = [];
+
+    const list = document.createElement('div');
+    list.className = 'kf-menu-list';
+
+    items.forEach((item, index) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `kf-menu-item${item.variant && item.variant !== 'default' ? ` variant-${item.variant}` : ''}`;
+      btn.dataset.menuId = item.id;
+
+      const left = document.createElement('span');
+      left.className = 'kf-item-left';
+
+      const cursor = document.createElement('span');
+      cursor.className = 'kf-item-cursor';
+      cursor.textContent = '';
+
+      const labels = document.createElement('span');
+      labels.className = 'kf-item-labels';
+
+      const mainLabel = document.createElement('span');
+      mainLabel.textContent = item.label;
+      labels.appendChild(mainLabel);
+
+      if (item.sublabel) {
+        const sub = document.createElement('span');
+        sub.className = 'kf-item-sub';
+        sub.textContent = item.sublabel;
+        labels.appendChild(sub);
+      }
+
+      left.appendChild(cursor);
+      left.appendChild(labels);
+      btn.appendChild(left);
+
+      if (item.valueText !== undefined || item.sliderRatio !== undefined) {
+        const right = document.createElement('span');
+        right.className = 'kf-item-right';
+
+        if (item.sliderRatio !== undefined) {
+          const track = document.createElement('span');
+          track.className = 'kf-slider-track';
+          const fill = document.createElement('span');
+          fill.className = 'kf-slider-fill';
+          fill.style.width = `${Math.round(Math.max(0, Math.min(1, item.sliderRatio)) * 100)}%`;
+          track.appendChild(fill);
+          right.appendChild(track);
+        }
+
+        if (item.valueText !== undefined) {
+          const val = document.createElement('span');
+          val.textContent = item.onStep ? `◀ ${item.valueText} ▶` : item.valueText;
+          right.appendChild(val);
+        }
+
+        btn.appendChild(right);
+      }
+
+      btn.addEventListener('pointerenter', () => {
+        if (this.selectedIndex !== index) {
+          this.selectedIndex = index;
+          this.applySelectionHighlight();
+        }
+      });
+
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        btn.blur();
+        this.selectedIndex = index;
+        this.applySelectionHighlight();
+        if (item.onActivate) {
+          this.callbacks.onUiSound('confirm');
+          item.onActivate();
+        } else if (item.onStep) {
+          this.callbacks.onUiSound('toggle');
+          item.onStep(1);
+        }
+      });
+
+      this.currentItemElements.push(btn);
+      list.appendChild(btn);
+    });
+
+    return list;
+  }
+
+  private applySelectionHighlight(): void {
+    this.currentItemElements.forEach((btn, idx) => {
+      const selected = idx === this.selectedIndex;
+      btn.classList.toggle('is-selected', selected);
+      const cursor = btn.querySelector('.kf-item-cursor');
+      if (cursor) {
+        cursor.textContent = selected ? '▶' : '';
+      }
+      if (selected) {
+        btn.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  }
+
+  private ensureDrawerBuilt(): void {
+    if (this.drawerBuilt && this.drawerRoot.childElementCount > 0) {
+      return;
+    }
+    this.drawerBuilt = true;
+    this.drawerRoot.innerHTML = '';
+    this.drawerTelemetryEls = {};
+    this.drawerAssistBtns = {};
+    this.drawerFpsBtns = {};
+    this.drawerPackBtn = null;
+
+    // Header
+    const header = document.createElement('div');
+    header.className = 'kf-drawer-header';
+    const title = document.createElement('span');
+    title.textContent = 'DEV PLAYTEST (F9)';
+    const closeBtn = this.makeDrawerBtn('X', () => {
+      if (this.lastCtx) this.toggleDrawer(false, this.lastCtx);
+    });
+    closeBtn.style.padding = '2px 7px';
+    header.appendChild(title);
+    header.appendChild(closeBtn);
+    this.drawerRoot.appendChild(header);
+
+    // Live Telemetry
+    const metricsSec = document.createElement('div');
+    metricsSec.className = 'kf-drawer-section';
+    metricsSec.appendChild(this.makeDrawerHeading('Live Telemetry'));
+    const metricsGrid = document.createElement('div');
+    metricsGrid.className = 'kf-drawer-metrics';
+    const metricRows: Array<[string, string, boolean]> = [
+      ['fps', 'FPS', false],
+      ['simHz', 'SIM', false],
+      ['tick', 'TICK', false],
+      ['entities', 'ENT', false],
+      ['biome', 'BIOME', false],
+      ['hash', 'FNV1A', false],
+      ['alt', 'ALT', true],
+      ['input', 'INPUT', true],
+      ['online', 'NET', true],
+    ];
+    for (const [key, label, wide] of metricRows) {
+      const cell = document.createElement('div');
+      if (wide) cell.className = 'kf-drawer-metric-wide';
+      const lbl = document.createElement('span');
+      lbl.style.color = PALETTE.SNOW_LIGHT;
+      lbl.textContent = `${label}: `;
+      const val = document.createElement('span');
+      val.textContent = '-';
+      cell.appendChild(lbl);
+      cell.appendChild(val);
+      metricsGrid.appendChild(cell);
+      this.drawerTelemetryEls[key] = val;
+    }
+    metricsSec.appendChild(metricsGrid);
+    this.drawerRoot.appendChild(metricsSec);
+
+    // Zone Warp Buttons (Always includes Village, Foothills, Mines, Crags, Summit, LAB, BOSS)
+    const warpSec = document.createElement('div');
+    warpSec.className = 'kf-drawer-section';
+    warpSec.appendChild(this.makeDrawerHeading('Zone Warp'));
+    const warpGrid = document.createElement('div');
+    warpGrid.className = 'kf-drawer-btn-grid cols-3';
+    const zones: Array<[BiomeId, string]> = [
+      ['village', 'Village'],
+      ['foothills', 'Foothills'],
+      ['mines', 'Mines'],
+      ['crags', 'Crags'],
+      ['summit', 'Summit'],
+      ['lab', 'LAB'],
+      ['boss', 'BOSS'],
+    ];
+    for (const [zoneId, label] of zones) {
+      const btn = this.makeDrawerBtn(label, () => {
+        this.callbacks.onWarpToZone(zoneId);
+      });
+      if (zoneId === 'lab' || zoneId === 'boss') {
+        btn.classList.add('is-accent');
+      }
+      warpGrid.appendChild(btn);
+    }
+    warpSec.appendChild(warpGrid);
+    this.drawerRoot.appendChild(warpSec);
+
+    // Boss & Time Trial Quick Playtest Actions
+    const quickSec = document.createElement('div');
+    quickSec.className = 'kf-drawer-section';
+    quickSec.appendChild(this.makeDrawerHeading('Boss & Trial Quick Actions'));
+    const quickGrid = document.createElement('div');
+    quickGrid.className = 'kf-drawer-btn-grid';
+    const breakChainBtn = this.makeDrawerBtn('BREAK BOSS CHAIN', () => {
+      this.callbacks.onBreakBossChain();
+    });
+    breakChainBtn.classList.add('is-danger');
+    const tt1Btn = this.makeDrawerBtn('TT1 QUICK LAUNCH', () => {
+      this.callbacks.onStartMode('time_trial', 1);
+    });
+    tt1Btn.classList.add('is-accent');
+    quickGrid.append(breakChainBtn, tt1Btn);
+    quickSec.appendChild(quickGrid);
+    this.drawerRoot.appendChild(quickSec);
+
+    // Assist Quick Toggles
+    const assistSec = document.createElement('div');
+    assistSec.className = 'kf-drawer-section';
+    assistSec.appendChild(this.makeDrawerHeading('Assist Quick Toggles'));
+    const assistGrid = document.createElement('div');
+    assistGrid.className = 'kf-drawer-btn-grid';
+    const assists: Array<[keyof AssistSettings, string]> = [
+      ['infiniteJumps', 'Inf Jumps'],
+      ['pullingRope', 'Pull Rope'],
+      ['checkPoints', 'CheckPts'],
+      ['betterGrab', 'BetterGrab'],
+    ];
+    for (const [key, label] of assists) {
+      const btn = this.makeDrawerBtn(label, () => {
+        const cur = this.lastCtx?.simState.assist[key] ?? false;
+        this.callbacks.onSetAssist({ [key]: !cur });
+      });
+      this.drawerAssistBtns[key] = btn;
+      assistGrid.appendChild(btn);
+    }
+    assistSec.appendChild(assistGrid);
+    this.drawerRoot.appendChild(assistSec);
+
+    // FPS Switcher
+    const fpsSec = document.createElement('div');
+    fpsSec.className = 'kf-drawer-section';
+    fpsSec.appendChild(this.makeDrawerHeading('Target FPS'));
+    const fpsGrid = document.createElement('div');
+    fpsGrid.className = 'kf-drawer-btn-grid cols-3';
+    for (const fps of TARGET_FPS_OPTIONS) {
+      const btn = this.makeDrawerBtn(`${fps} FPS`, () => {
+        this.callbacks.onUpdateSave((d) => {
+          d.render.targetFps = fps;
+        });
+      });
+      this.drawerFpsBtns[fps] = btn;
+      fpsGrid.appendChild(btn);
+    }
+    fpsSec.appendChild(fpsGrid);
+    this.drawerRoot.appendChild(fpsSec);
+
+    // Pack Toggle + Tick Stepper
+    const toolsSec = document.createElement('div');
+    toolsSec.className = 'kf-drawer-section';
+    toolsSec.appendChild(this.makeDrawerHeading('Pack & Tick Stepper'));
+    const packBtn = this.makeDrawerBtn('PACK: BUILT-IN ART', () => {
+      const cur = this.lastCtx?.metrics.packSource ?? 'builtin';
+      this.callbacks.onSetPackSource(cur === 'custom' ? 'builtin' : 'custom');
+    });
+    this.drawerPackBtn = packBtn;
+    toolsSec.appendChild(packBtn);
+
+    const stepGrid = document.createElement('div');
+    stepGrid.className = 'kf-drawer-btn-grid';
+    stepGrid.appendChild(this.makeDrawerBtn('+1 Tick', () => this.callbacks.onStepTicks(1)));
+    stepGrid.appendChild(this.makeDrawerBtn('+50 Ticks', () => this.callbacks.onStepTicks(50)));
+    toolsSec.appendChild(stepGrid);
+
+    const resetBtn = this.makeDrawerBtn('Reset Save', () => this.callbacks.onResetSave());
+    resetBtn.classList.add('is-danger');
+    toolsSec.appendChild(resetBtn);
+
+    this.drawerRoot.appendChild(toolsSec);
+  }
+
+  private makeDrawerHeading(text: string): HTMLDivElement {
+    const el = document.createElement('div');
+    el.className = 'kf-drawer-heading';
+    el.textContent = text;
+    return el;
+  }
+
+  private makeDrawerBtn(label: string, onClick: () => void): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'kf-drawer-btn';
+    btn.textContent = label;
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      btn.blur();
+      this.callbacks.onUiSound('toggle');
+      onClick();
+    });
+    return btn;
+  }
+
+  private countActiveAssists(a: AssistSettings): number {
+    return (
+      (a.infiniteJumps ? 1 : 0) +
+      (a.pullingRope ? 1 : 0) +
+      (a.checkPoints ? 1 : 0) +
+      (a.betterGrab ? 1 : 0)
+    );
+  }
+
+  private syncCoach(ctx: MenuRenderContext): void {
+    const show = this.forceCoach || (this.screen === 'playing' && !ctx.save.tutorialSeen);
+    this.coachRoot.classList.toggle('is-hidden', !show);
+    if (!show) return;
+    if (this.coachBuilt) return;
+    this.coachBuilt = true;
+    this.coachRoot.innerHTML = '';
+    const card = document.createElement('div');
+    card.className = 'kf-coach-card';
+    card.innerHTML = `
+      <div class="kf-coach-kicker">GROVE NOTES</div>
+      <div class="kf-coach-title">How to climb</div>
+      <ul class="kf-coach-list">
+        <li><b>Impulse</b> — stick or A/D, jump, grab, anchor</li>
+        <li><b>N-Fred</b> — arrows and Enter, or let AI follow</li>
+        <li><b>Impulse launch</b> — stretch the rope, then jump</li>
+        <li>Large buttons cover jump, grab, anchor, pull, flag, and bird</li>
+        <li>Pause sits under the altitude. Pinch-zoom stays off</li>
+      </ul>`;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'kf-coach-go';
+    btn.textContent = 'Got it';
+    btn.addEventListener('click', () => {
+      this.forceCoach = false;
+      this.callbacks.onUiSound('confirm');
+      this.callbacks.onUpdateSave((d) => {
+        d.tutorialSeen = true;
+      });
+    });
+    card.appendChild(btn);
+    this.coachRoot.appendChild(card);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.metaScreens.dispose();
+    this.uiRoot.remove();
+    this.drawerRoot.remove();
+    this.coachRoot.remove();
+    this.folderInput.remove();
+  }
+}
