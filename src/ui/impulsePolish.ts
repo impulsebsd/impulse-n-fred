@@ -180,7 +180,11 @@ export function injectImpulsePolish(): void {
   .kf-subtitle { letter-spacing: 0.08em; font-size: 11px; }
 }
 @media (orientation: landscape) and (max-height: 520px) {
-  .kf-touch-top-bar { top: max(6px, env(safe-area-inset-top)); }
+  .kf-touch-top-bar {
+    top: max(4px, env(safe-area-inset-top));
+    bottom: auto;
+  }
+  .kf-touch-cluster-left, .kf-touch-cluster-right { opacity: 0.82; }
   .kf-logo { font-size: 28px; }
   .kf-mandala { display: none; }
   .kf-coach { top: 8px; }

@@ -313,23 +313,21 @@ export class SacredRenderer implements RendererModulePort {
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, h);
 
+    // Bioluminescent Flower of Life: small, slow, and behind the canopy.
+    const bloom = 0.07 + Math.sin(this.time * 0.55) * 0.025;
     ctx.save();
-    ctx.translate(w * 0.5 + (this.camX % 40) * -0.4, h * 0.46);
-    ctx.rotate(this.time * 0.04);
-    seedOfLife(ctx, 0, 0, Math.min(w, h) * 0.2, glow ? 'rgba(232,201,122,0.9)' : GROVE.gold, glow ? 0.28 : 0.16);
+    ctx.translate(w * 0.68, h * 0.3);
+    ctx.rotate(this.time * 0.05);
+    const glowR = Math.min(w, h) * 0.16;
+    const halo = ctx.createRadialGradient(0, 0, glowR * 0.2, 0, 0, glowR);
+    halo.addColorStop(0, `rgba(157, 255, 195, ${bloom * 0.55})`);
+    halo.addColorStop(1, 'rgba(157, 255, 195, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+    ctx.fill();
+    seedOfLife(ctx, 0, 0, Math.min(w, h) * 0.075, 'rgba(184, 255, 216, 0.95)', glow ? bloom : bloom * 0.45, 0);
     ctx.restore();
-
-    goldenSpiral(
-      ctx,
-      w * 0.12,
-      h * 0.62,
-      Math.min(w, h) * 0.28,
-      6,
-      GROVE.mint,
-      glow ? 0.2 : 0.1,
-      -0.6 + this.time * 0.03,
-      1.5,
-    );
 
     if (biome === 'summit' || biome === 'foothills' || biome === 'village') {
       for (let i = 0; i < 4; i++) {
@@ -362,14 +360,73 @@ export class SacredRenderer implements RendererModulePort {
       this.time * 0.08,
     );
 
-    // Parallax canopy
-    ctx.fillStyle = biome === 'mines' ? '#082018' : '#0c3020';
-    for (let i = -2; i < 8; i++) {
-      const px = ((i * w) / 5 - ((this.camX * this.ppu * 0.15) % (w / 5)) + w) % (w + 200) - 100;
+    this.drawParallaxGrove(biome);
+  }
+
+  private groveHash(n: number): number {
+    let x = (n ^ 0x45d9f3b) | 0;
+    x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+    return (x ^ (x >>> 16)) >>> 0;
+  }
+
+  private drawParallaxGrove(biome: BiomeId): void {
+    const ctx = this.ctx;
+    const w = this.physW;
+    const h = this.physH;
+    const cave = biome === 'mines' || biome === 'lab' || biome === 'boss';
+    const far = cave ? '#06140f' : '#071a12';
+    const mid = cave ? '#0c2418' : '#0e2e1e';
+
+    const band = (factor: number, spacing: number, color: string, scale: number, baseline: number) => {
+      const reach = w / this.ppu / Math.max(0.15, factor) + spacing * 2;
+      const i0 = Math.floor((this.camX - reach) / spacing);
+      const i1 = Math.ceil((this.camX + reach) / spacing);
+      for (let i = i0; i <= i1; i++) {
+        const wx = i * spacing;
+        const sx = (wx - this.camX * factor) * this.ppu + w * 0.5;
+        if (sx < -this.ppu * 4 || sx > w + this.ppu * 4) continue;
+        const hv = this.groveHash(i * 17 + Math.round(spacing * 10));
+        const treeH = this.ppu * scale * (1.4 + (hv % 9) * 0.12);
+        const ground = h * baseline;
+        ctx.fillStyle = color;
+        ctx.fillRect(sx - this.ppu * 0.06, ground - treeH * 0.45, this.ppu * 0.12, treeH * 0.45);
+        ctx.beginPath();
+        ctx.moveTo(sx, ground - treeH);
+        ctx.quadraticCurveTo(sx + treeH * 0.55, ground - treeH * 0.62, sx + treeH * 0.22, ground - treeH * 0.28);
+        ctx.quadraticCurveTo(sx + treeH * 0.7, ground - treeH * 0.22, sx, ground - treeH * 0.08);
+        ctx.quadraticCurveTo(sx - treeH * 0.7, ground - treeH * 0.22, sx - treeH * 0.22, ground - treeH * 0.28);
+        ctx.quadraticCurveTo(sx - treeH * 0.55, ground - treeH * 0.62, sx, ground - treeH);
+        ctx.fill();
+      }
+    };
+
+    band(0.12, 11, far, cave ? 2.2 : 3.4, cave ? 0.84 : 0.58);
+    band(0.28, 7.5, mid, cave ? 1.8 : 2.6, cave ? 0.9 : 0.7);
+
+    // Hanging vines, slower than the climb.
+    ctx.save();
+    ctx.lineCap = 'round';
+    const vines = this.compact ? 6 : 10;
+    const v0 = Math.floor((this.camX - 30) / 4.5);
+    const v1 = Math.ceil((this.camX + 30) / 4.5);
+    for (let i = v0; i <= v1 && i < v0 + vines * 3; i++) {
+      const wx = i * 4.5;
+      const sx = (wx - this.camX * 0.2) * this.ppu + w * 0.5;
+      if (sx < -20 || sx > w + 20) continue;
+      const len = h * (0.16 + (this.groveHash(i) % 5) * 0.03);
+      const sway = Math.sin(this.time * 0.65 + i) * this.ppu * 0.18;
+      ctx.strokeStyle = cave ? 'rgba(94, 175, 98, 0.28)' : 'rgba(20, 61, 40, 0.72)';
+      ctx.lineWidth = Math.max(1.5, this.ppu * 0.035);
       ctx.beginPath();
-      ctx.ellipse(px, h * 0.22, w * 0.16, h * 0.18, 0, 0, Math.PI * 2);
+      ctx.moveTo(sx, 0);
+      ctx.quadraticCurveTo(sx + sway, len * 0.55, sx + sway * 0.35, len);
+      ctx.stroke();
+      ctx.fillStyle = i % 2 === 0 ? '#1f8a5b' : '#143d28';
+      ctx.beginPath();
+      ctx.ellipse(sx + sway * 0.35, len, this.ppu * 0.1, this.ppu * 0.05, sway * 0.01, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
   }
 
   private ensureIndex(level: LevelData): Map<number, TileCell[]> {
@@ -387,6 +444,46 @@ export class SacredRenderer implements RendererModulePort {
     }
     this.index = { key, rows };
     return rows;
+  }
+
+  private mossLip(x: number, y: number, w: number, h: number, color: string, seed: number): void {
+    const ctx = this.ctx;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x, y + h);
+    for (let s = 0; s <= 8; s++) {
+      const t = s / 8;
+      const bump = Math.sin(seed * 1.7 + t * 6.2) * h * 0.28;
+      ctx.lineTo(x + w * t, y + bump);
+    }
+    ctx.lineTo(x + w, y + h);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(16, 40, 28, 0.35)';
+    for (let s = 0; s < 3; s++) {
+      const px = x + (((seed * 13 + s * 37) % 100) / 100) * w;
+      ctx.fillRect(px, y + h * 0.5, Math.max(1.5, w * 0.05), Math.max(1.5, h * 0.2));
+    }
+  }
+
+  private drawMushroom(x: number, y: number, tile: number): void {
+    const ctx = this.ctx;
+    const s = Math.min(tile * 0.42, this.ppu * 0.38);
+    ctx.fillStyle = '#f7f1e6';
+    ctx.fillRect(x - s * 0.08, y - s * 0.55, s * 0.16, s * 0.55);
+    const g = ctx.createRadialGradient(x - s * 0.1, y - s * 0.75, s * 0.04, x, y - s * 0.55, s * 0.5);
+    g.addColorStop(0, '#fff6df');
+    g.addColorStop(0.4, '#f0b45a');
+    g.addColorStop(1, '#7dffc3');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(x, y - s * 0.62, s * 0.46, s * 0.26, 0, Math.PI, 0, true);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(157, 255, 195, 0.9)';
+    ctx.beginPath();
+    ctx.arc(x - s * 0.12, y - s * 0.7, Math.max(1.2, s * 0.07), 0, Math.PI * 2);
+    ctx.arc(x + s * 0.14, y - s * 0.66, Math.max(1, s * 0.05), 0, Math.PI * 2);
+    ctx.fill();
   }
 
   private tileInk(terrain: string, biome: BiomeId): { body: string; cap: string; mark: string } {
@@ -426,50 +523,50 @@ export class SacredRenderer implements RendererModulePort {
         const th = yBot - yTop;
         const ink = this.tileInk(cell.terrain, biome);
         const exposed = (cell.mask & 1) === 0;
+        const vary = Math.abs((cell.tx * 17 + cell.ty * 31) % 5);
+        const bodyTone = ['#2a6b3e', '#347a48', '#2f7a45', '#3d8a52', '#245c38'][vary];
+        const capTone = ['#c8f5d4', '#d7ffe8', '#b8ffd8', '#e7fff3', '#9ddeb0'][vary];
 
         if (cell.kind === 'ONE_WAY') {
-          ctx.fillStyle = ink.cap;
-          ctx.beginPath();
-          ctx.moveTo(x0, yTop + th * 0.35);
-          for (let s = 0; s <= 6; s++) {
-            const t = s / 6;
-            ctx.lineTo(x0 + tw * t, yTop + Math.sin(cell.tx + t * 3 + this.time) * th * 0.06);
-          }
-          ctx.lineTo(x1, yTop + th * 0.22);
-          ctx.lineTo(x0, yTop + th * 0.22);
-          ctx.fill();
+          this.mossLip(x0, yTop + th * 0.15, tw, th * 0.28, capTone, cell.tx);
           continue;
         }
 
-        ctx.fillStyle = ink.body;
+        const grad = ctx.createLinearGradient(x0, yTop, x0, yBot);
+        grad.addColorStop(0, exposed ? capTone : bodyTone);
+        grad.addColorStop(exposed ? 0.34 : 0.12, bodyTone);
+        grad.addColorStop(0.62, '#1a4030');
+        grad.addColorStop(1, '#0c2418');
+        ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.moveTo(x0, yTop);
-        if (exposed) {
-          for (let s = 0; s <= 8; s++) {
-            const t = s / 8;
-            ctx.lineTo(
-              x0 + tw * t,
-              yTop + Math.sin(cell.tx * 1.3 + t * 5 + this.time * 0.8) * Math.min(5, th * 0.08),
-            );
-          }
-        } else {
-          ctx.lineTo(x1, yTop);
-        }
-        ctx.lineTo(x1, yBot + 0.5);
-        ctx.lineTo(x0, yBot + 0.5);
+        ctx.lineTo(x1, yTop);
+        ctx.lineTo(x1, yBot + 0.6);
+        ctx.lineTo(x0, yBot + 0.6);
         ctx.closePath();
         ctx.fill();
 
         if (exposed) {
-          ctx.fillStyle = ink.cap;
-          ctx.fillRect(x0, yTop, tw, Math.max(2, th * 0.16));
-          const stamp = (cell.tx * 3 + cell.ty * 5) & 7;
-          if (stamp === 0) {
-            seedOfLife(ctx, x0 + tw * 0.5, yTop + th * 0.48, Math.min(tw, th) * 0.22, ink.mark, 0.45, cell.tx);
-          } else if (stamp === 3) {
-            phyllotaxis(ctx, x0 + tw * 0.5, yTop + th * 0.55, 12, tw * 0.06, ink.mark, GROVE.cream, 0.55, cell.ty);
-          } else if (stamp === 1 && !this.compact && biome !== 'mines' && th > 12) {
-            drawFern(ctx, x0 + tw * 0.5, yTop + 2, Math.min(th * 2.4, this.ppu * 2.2), this.time + cell.tx);
+          this.mossLip(x0, yTop, tw, Math.max(8, th * 0.4), capTone, cell.tx + cell.ty);
+          ctx.fillStyle = 'rgba(8, 24, 16, 0.45)';
+          ctx.fillRect(x0, yTop + th * 0.34, tw, Math.max(2, th * 0.07));
+          const deco = Math.abs((cell.tx * 5 + cell.ty * 11) % 13);
+          if (deco === 0 && biome !== 'mines') {
+            this.drawMushroom(x0 + tw * 0.55, yTop, tw);
+          } else if (deco === 4 && biome !== 'mines') {
+            drawFern(ctx, x0 + tw * 0.35, yTop + 2, Math.min(th * 1.6, this.ppu * 1.35), this.time + cell.tx);
+          } else if (deco === 8) {
+            goldenSpiral(
+              ctx,
+              x0 + tw * 0.72,
+              yTop + th * 0.16,
+              tw * 0.28,
+              3,
+              ink.mark,
+              0.35,
+              cell.tx * 0.2,
+              1,
+            );
           }
         }
 
@@ -867,32 +964,43 @@ export class SacredRenderer implements RendererModulePort {
       ctx.globalAlpha = Math.max(0, a);
       ctx.fillStyle = m.color;
       ctx.beginPath();
-      if (m.kind === 'leaf') ctx.ellipse(sx, sy, this.ppu * m.size, this.ppu * m.size * 0.45, m.life * 4, 0, Math.PI * 2);
-      else ctx.arc(sx, sy, this.ppu * m.size * (0.6 + a), 0, Math.PI * 2);
+      if (m.kind === 'spore') {
+        ctx.globalAlpha = a * 0.28;
+        ctx.arc(sx, sy, this.ppu * m.size * 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = a;
+        ctx.beginPath();
+        ctx.arc(sx, sy, Math.max(1.4, this.ppu * m.size * 0.7), 0, Math.PI * 2);
+      } else if (m.kind === 'leaf') {
+        ctx.ellipse(sx, sy, this.ppu * m.size, this.ppu * m.size * 0.45, m.life * 4, 0, Math.PI * 2);
+      } else {
+        ctx.arc(sx, sy, this.ppu * m.size * (0.6 + a), 0, Math.PI * 2);
+      }
       ctx.fill();
     }
     ctx.globalAlpha = 1;
   }
 
   private ambientSpores(state: SimState, dt: number, glow: boolean): void {
-    if (!glow || state.currentBiome === 'mines') {
-      this.sporeAcc += dt;
-    } else this.sporeAcc += dt;
-    if (this.sporeAcc < 0.12) return;
+    this.sporeAcc += dt;
+    if (this.sporeAcc < (this.compact ? 0.09 : 0.05)) return;
     this.sporeAcc = 0;
-    const x = this.camX + (Math.sin(this.time * 3.1) * 0.5 + (this.motes.length % 7) - 3) * 2.2;
-    const y = this.camY + ((this.time * 10) % 9) - 4;
-    this.motes.push({
-      x,
-      y,
-      vx: 0.15,
-      vy: 0.35,
-      life: 2.4,
-      max: 2.4,
-      size: 0.05,
-      color: state.currentBiome === 'summit' ? GROVE.pink : GROVE.spore,
-      kind: 'spore',
-    });
+    const burstN = glow ? 2 : 1;
+    for (let i = 0; i < burstN; i++) {
+      const x = this.camX + ((this.groveHash(Math.floor(this.time * 10) + i * 19) % 200) - 100) * 0.08;
+      const y = this.camY + ((this.groveHash(i * 13 + 4) % 160) - 80) * 0.06;
+      this.motes.push({
+        x,
+        y,
+        vx: Math.sin(this.time + i) * 0.25,
+        vy: 0.2 + (i % 2) * 0.15,
+        life: 2.8,
+        max: 2.8,
+        size: 0.055,
+        color: state.currentBiome === 'summit' ? GROVE.pink : i % 2 ? GROVE.amber : GROVE.spore,
+        kind: 'spore',
+      });
+    }
   }
 
   private drawDarkness(state: SimState, alpha: number): void {

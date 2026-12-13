@@ -260,18 +260,44 @@ function injectTouchStyles(): void {
 }
 
 @media (orientation: landscape) and (max-height: 520px) {
-  .kf-joystick { width: 100px; height: 100px; }
-  .kf-joystick-knob { width: 46px; height: 46px; margin: -23px 0 0 -23px; }
-  .kf-touch-cluster-left, .kf-touch-cluster-right {
-    bottom: max(6px, env(safe-area-inset-bottom));
+  .kf-joystick {
+    width: 68px;
+    height: 68px;
+    opacity: 0.72;
   }
+  .kf-joystick-knob { width: 30px; height: 30px; margin: -15px 0 0 -15px; }
+  .kf-touch-cluster-left, .kf-touch-cluster-right {
+    bottom: max(4px, env(safe-area-inset-bottom));
+    opacity: 0.82;
+  }
+  .kf-touch-cluster-left { left: max(6px, env(safe-area-inset-left)); }
+  .kf-touch-cluster-right { right: max(6px, env(safe-area-inset-right)); }
   .kf-touch-action-grid {
-    grid-template-columns: 56px 56px;
-    grid-template-rows: 48px 48px 52px;
-    gap: 6px;
+    grid-template-columns: 42px 42px;
+    grid-template-rows: 34px 34px 38px;
+    gap: 4px;
+  }
+  .kf-touch-btn {
+    min-width: 40px;
+    min-height: 32px;
+    background: rgba(16, 36, 26, 0.38);
+    border-color: rgba(232, 201, 122, 0.35);
+  }
+  .kf-touch-action-jump {
+    min-height: 36px;
+    font-size: 12px;
+    opacity: 0.88;
+  }
+  .kf-touch-pill {
+    min-height: 30px;
+    padding: 0 10px;
+    opacity: 0.75;
+    font-size: 10px;
   }
   .kf-touch-top-bar {
-    top: max(6px, env(safe-area-inset-top));
+    top: max(4px, env(safe-area-inset-top));
+    left: max(6px, env(safe-area-inset-left));
+    right: max(6px, env(safe-area-inset-right));
   }
 }
 `;
