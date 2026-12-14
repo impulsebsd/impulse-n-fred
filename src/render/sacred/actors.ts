@@ -2,14 +2,7 @@
 // Proportions follow the golden ratio; markings are spirals, seeds, and vesica.
 
 import type { CoopSkinId, RopeSkinId } from '../../contracts';
-import {
-  GROVE,
-  PHI,
-  goldenSpiral,
-  phyllotaxis,
-  seedOfLife,
-  vesica,
-} from './geometry';
+import { GROVE, PHI } from './geometry';
 
 export interface SkinLook {
   bodyHi: string;
@@ -158,12 +151,8 @@ export function drawRope(
     stroke();
   }
   ctx.globalAlpha = 1;
-  const step = Math.max(3, Math.floor(count / 7));
-  for (let i = step; i < count - 1; i += step) {
-    const r = ppu * (0.06 + (taut ? 0.03 : 0));
-    vesica(ctx, xs[i], ys[i], r, time * 0.4 + i, taut ? GROVE.gold : GROVE.mint, taut ? 0.9 : 0.55);
-  }
   ctx.restore();
+  void time;
 }
 
 export interface PenguinDraw {
@@ -307,8 +296,6 @@ export function drawPenguin(ctx: CanvasRenderingContext2D, d: PenguinDraw): void
   ctx.ellipse(w * 0.02, -h * 0.02, w * 0.28, h * 0.3, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  drawMotif(ctx, look, w, h, d.time, d.glow);
-
   ctx.fillStyle = look.scarf;
   ctx.beginPath();
   ctx.ellipse(0.02 * w, -h * 0.16, w * 0.46, h * 0.09, -0.2, 0, Math.PI * 2);
@@ -402,66 +389,6 @@ export function drawPenguin(ctx: CanvasRenderingContext2D, d: PenguinDraw): void
   ctx.restore();
 }
 
-function drawMotif(
-  ctx: CanvasRenderingContext2D,
-  look: SkinLook,
-  w: number,
-  h: number,
-  time: number,
-  glow: boolean,
-): void {
-  const cx = w * 0.02;
-  const cy = -h * 0.02;
-  const r = w * 0.16;
-  const alpha = glow ? 0.9 : 0.65;
-  switch (look.motif) {
-    case 'spiral':
-      goldenSpiral(ctx, cx, cy, r * 1.3, 5, look.scarfDeep, alpha, time * 0.15, 1.25);
-      break;
-    case 'seed':
-      seedOfLife(ctx, cx, cy, r * 0.55, look.scarf, alpha, time * 0.1);
-      break;
-    case 'vesica':
-      vesica(ctx, cx, cy, r * 0.7, time * 0.2, look.glow, alpha);
-      break;
-    case 'phyllotaxis':
-      phyllotaxis(ctx, cx, cy, 28, r * 0.09, look.scarf, look.glow, alpha, time * 0.2);
-      break;
-    case 'hex': {
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.strokeStyle = look.glow;
-      ctx.globalAlpha = alpha;
-      ctx.lineWidth = 1.25;
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2 + time * 0.2;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-        ctx.stroke();
-      }
-      ctx.restore();
-      break;
-    }
-    case 'scales':
-      ctx.save();
-      ctx.globalAlpha = alpha * 0.8;
-      ctx.strokeStyle = look.scarfDeep;
-      ctx.lineWidth = 1;
-      for (let row = -1; row <= 1; row++) {
-        for (let col = -1; col <= 1; col++) {
-          ctx.beginPath();
-          ctx.arc(cx + col * r * 0.55, cy + row * r * 0.4, r * 0.28, Math.PI, 0);
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
-      break;
-    default:
-      break;
-  }
-}
-
 function roundSoft(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -513,8 +440,6 @@ export function drawJeff(
     ctx.strokeStyle = GROVE.spore;
     ctx.lineWidth = 2;
     ctx.strokeRect(-s * 0.2, -s * 0.15, s * 0.4, s * 0.2);
-  } else {
-    goldenSpiral(ctx, 0, 0, s * 0.36, 4, GROVE.mossDeep, 0.8, 0.4, 1.2);
   }
   ctx.fillStyle = GROVE.moss;
   ctx.globalAlpha = 0.85;
