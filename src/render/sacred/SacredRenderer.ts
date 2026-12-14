@@ -15,7 +15,7 @@ import {
 } from '../../contracts';
 import { AssetPackManager } from '../../assets';
 import { drawJeff, drawPenguin, drawRope, drawStamina } from './actors';
-import { GROVE, drawFern, goldenSpiral, phyllotaxis, seedOfLife, vesica } from './geometry';
+import { GROVE, drawFern, seedOfLife } from './geometry';
 
 const VIEW_H = PHYSICS.CAMERA_ORTHO_SIZE * 2;
 
@@ -71,6 +71,7 @@ export class SacredRenderer implements RendererModulePort {
   private toastColor: string = GROVE.gold;
   private sporeAcc = 0;
   private disposed = false;
+  private readonly pickups: { x: number; y: number; life: number }[] = [];
 
   private readonly ropeX = new Float64Array(64);
   private readonly ropeY = new Float64Array(64);
@@ -166,7 +167,8 @@ export class SacredRenderer implements RendererModulePort {
         case 'collect_photo':
         case 'collect_manual':
         case 'rescue_seal':
-          this.burst(ev.x, ev.y, 16, GROVE.gold, 'spark');
+          this.burst(ev.x, ev.y, 10, GROVE.gold, 'spark');
+          this.pickups.push({ x: ev.x, y: ev.y, life: 0.85 });
           this.toast = ev.type === 'rescue_seal' ? 'SEED RESTORED' : 'GROVE RELIC';
           this.toastT = 2.2;
           this.toastColor = GROVE.gold;
@@ -233,6 +235,7 @@ export class SacredRenderer implements RendererModulePort {
     this.drawTiles(level, rows, state);
     this.drawDynamics(state, level, alpha, glow);
     this.drawActors(state, skins, alpha, glow);
+    this.drawPickupMotif(safeDt);
     this.drawMotes(safeDt);
     this.ambientSpores(state, safeDt, glow);
     if (state.camera.darknessAlpha > 0.03) this.drawDarkness(state, alpha);
@@ -313,21 +316,22 @@ export class SacredRenderer implements RendererModulePort {
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, h);
 
-    // Bioluminescent Flower of Life: small, slow, and behind the canopy.
-    const bloom = 0.07 + Math.sin(this.time * 0.55) * 0.025;
-    ctx.save();
-    ctx.translate(w * 0.68, h * 0.3);
-    ctx.rotate(this.time * 0.05);
-    const glowR = Math.min(w, h) * 0.16;
-    const halo = ctx.createRadialGradient(0, 0, glowR * 0.2, 0, 0, glowR);
-    halo.addColorStop(0, `rgba(157, 255, 195, ${bloom * 0.55})`);
-    halo.addColorStop(1, 'rgba(157, 255, 195, 0)');
-    ctx.fillStyle = halo;
+    // Soft sky light only. The Seed of Life stays on the title and on pickups.
+    const moonX = w * 0.78;
+    const moonY = h * 0.14;
+    const moonR = Math.min(w, h) * 0.045;
+    const moon = ctx.createRadialGradient(moonX, moonY, moonR * 0.2, moonX, moonY, moonR * 2.2);
+    moon.addColorStop(0, 'rgba(247, 241, 230, 0.55)');
+    moon.addColorStop(0.45, 'rgba(244, 183, 198, 0.12)');
+    moon.addColorStop(1, 'rgba(244, 183, 198, 0)');
+    ctx.fillStyle = moon;
     ctx.beginPath();
-    ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+    ctx.arc(moonX, moonY, moonR * 2.2, 0, Math.PI * 2);
     ctx.fill();
-    seedOfLife(ctx, 0, 0, Math.min(w, h) * 0.075, 'rgba(184, 255, 216, 0.95)', glow ? bloom : bloom * 0.45, 0);
-    ctx.restore();
+    ctx.fillStyle = '#f7f1e6';
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, moonR, 0, Math.PI * 2);
+    ctx.fill();
 
     if (biome === 'summit' || biome === 'foothills' || biome === 'village') {
       for (let i = 0; i < 4; i++) {
@@ -345,20 +349,6 @@ export class SacredRenderer implements RendererModulePort {
       }
       ctx.globalAlpha = 1;
     }
-
-    const moonX = w * 0.82 - (this.camX % 80);
-    const moonY = h * 0.16;
-    phyllotaxis(
-      ctx,
-      moonX,
-      moonY,
-      this.compact ? 28 : biome === 'mines' ? 40 : 72,
-      Math.min(w, h) * 0.0045,
-      GROVE.pink,
-      GROVE.cream,
-      glow ? 0.7 : 0.4,
-      this.time * 0.08,
-    );
 
     this.drawParallaxGrove(biome);
   }
@@ -521,7 +511,6 @@ export class SacredRenderer implements RendererModulePort {
         const yBot = this.toY(cell.ty);
         const tw = x1 - x0;
         const th = yBot - yTop;
-        const ink = this.tileInk(cell.terrain, biome);
         const exposed = (cell.mask & 1) === 0;
         const vary = Math.abs((cell.tx * 17 + cell.ty * 31) % 5);
         const bodyTone = ['#2a6b3e', '#347a48', '#2f7a45', '#3d8a52', '#245c38'][vary];
@@ -555,18 +544,6 @@ export class SacredRenderer implements RendererModulePort {
             this.drawMushroom(x0 + tw * 0.55, yTop, tw);
           } else if (deco === 4 && biome !== 'mines') {
             drawFern(ctx, x0 + tw * 0.35, yTop + 2, Math.min(th * 1.6, this.ppu * 1.35), this.time + cell.tx);
-          } else if (deco === 8) {
-            goldenSpiral(
-              ctx,
-              x0 + tw * 0.72,
-              yTop + th * 0.16,
-              tw * 0.28,
-              3,
-              ink.mark,
-              0.35,
-              cell.tx * 0.2,
-              1,
-            );
           }
         }
 
@@ -576,7 +553,8 @@ export class SacredRenderer implements RendererModulePort {
           ctx.strokeRect(x0 + 1, yTop + 1, tw - 2, th - 2);
         }
         if (cell.terrain === 'ICE') {
-          vesica(ctx, x0 + tw * 0.5, yTop + th * 0.45, tw * 0.28, 0.4, GROVE.mint, 0.45);
+          ctx.fillStyle = 'rgba(199, 239, 224, 0.35)';
+          ctx.fillRect(x0, yTop, tw, th);
         }
       }
     }
@@ -666,7 +644,10 @@ export class SacredRenderer implements RendererModulePort {
     for (let i = 0; i < state.buttons.length; i++) {
       const b = state.buttons[i];
       const y = b.y + (b.pressed ? 0.08 : 0);
-      seedOfLife(ctx, this.toX(b.x + b.w * 0.5), this.toY(y + b.h * 0.5), ppu * 0.28, b.pressed ? GROVE.gold : GROVE.spore, 0.9, this.time * 0.3);
+      ctx.fillStyle = b.pressed ? GROVE.gold : GROVE.spore;
+      ctx.beginPath();
+      ctx.arc(this.toX(b.x + b.w * 0.5), this.toY(y + b.h * 0.5), ppu * 0.22, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     for (let i = 0; i < state.lasers.length; i++) {
@@ -692,7 +673,6 @@ export class SacredRenderer implements RendererModulePort {
       const x = lerp(tr.prevX, tr.x, alpha);
       const y = lerp(tr.prevY, tr.y, alpha);
       this.slab(x, y, tr.w, tr.h, GROVE.amberDeep, GROVE.gold);
-      goldenSpiral(ctx, this.toX(x + tr.w * 0.5), this.toY(y + tr.h * 0.5), ppu * 0.35, 3, GROVE.cream, 0.7, this.time, 1.2);
     }
 
     for (let i = 0; i < state.circuits.length; i++) {
@@ -713,7 +693,13 @@ export class SacredRenderer implements RendererModulePort {
       const sx = this.toX(c.x);
       const sy = this.toY(c.y + bob);
       if (sx < -40 || sx > this.physW + 40 || sy < -40 || sy > this.physH + 40) continue;
-      seedOfLife(ctx, sx, sy, ppu * 0.28, c.kind === 'seal' ? GROVE.spore : GROVE.gold, 0.95, this.time * 0.5);
+      const orb = ctx.createRadialGradient(sx, sy, 1, sx, sy, ppu * 0.28);
+      orb.addColorStop(0, '#fff6df');
+      orb.addColorStop(1, c.kind === 'seal' ? GROVE.spore : GROVE.amber);
+      ctx.fillStyle = orb;
+      ctx.beginPath();
+      ctx.arc(sx, sy, ppu * 0.22, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     for (let i = 0; i < level.signs.length; i++) {
@@ -727,7 +713,10 @@ export class SacredRenderer implements RendererModulePort {
       ctx.moveTo(sx, sy);
       ctx.lineTo(sx, sy - ppu * 0.7);
       ctx.stroke();
-      vesica(ctx, sx, sy - ppu * 0.85, ppu * 0.16, 0, GROVE.gold, 0.9);
+      ctx.fillStyle = GROVE.gold;
+      ctx.beginPath();
+      ctx.arc(sx, sy - ppu * 0.82, ppu * 0.1, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     if (state.checkpoint.placed) {
@@ -754,10 +743,11 @@ export class SacredRenderer implements RendererModulePort {
       ctx.lineWidth = 2;
       for (let i = 0; i < 5; i++) {
         const y = this.physH * (0.2 + i * 0.14);
-        const shift = (this.time * 80 * state.windDir + i * 40) % (this.physW + 80);
+        const x0 = ((this.time * 90 * state.windDir + i * 160) % (this.physW + 120)) - 60;
         ctx.beginPath();
-        ctx.moveTo(-40 + shift * 0, y);
-        goldenSpiral(ctx, (this.time * 60 * state.windDir + i * 140) % this.physW, y, ppu * 0.8, 3, GROVE.mint, 0.4, state.windDir);
+        ctx.moveTo(x0, y);
+        ctx.lineTo(x0 + 70 * state.windDir, y);
+        ctx.stroke();
       }
       ctx.restore();
     }
@@ -766,18 +756,22 @@ export class SacredRenderer implements RendererModulePort {
       const a = level.bossArena;
       const cx = this.toX((a.minX + a.maxX) * 0.5);
       const cy = this.toY((a.minY + a.maxY) * 0.5);
-      seedOfLife(ctx, cx, cy, ppu * (state.boss.defeated ? 1.2 : 2.1), state.boss.defeated ? GROVE.gold : GROVE.pink, 0.55, this.time * 0.25);
+      const bossR = ppu * (state.boss.defeated ? 1.1 : 1.8);
+      const bossGlow = ctx.createRadialGradient(cx, cy, bossR * 0.2, cx, cy, bossR);
+      bossGlow.addColorStop(0, state.boss.defeated ? 'rgba(232, 201, 122, 0.45)' : 'rgba(244, 183, 198, 0.4)');
+      bossGlow.addColorStop(1, 'rgba(244, 183, 198, 0)');
+      ctx.fillStyle = bossGlow;
+      ctx.beginPath();
+      ctx.arc(cx, cy, bossR, 0, Math.PI * 2);
+      ctx.fill();
       for (let i = 0; i < state.boss.chains.length; i++) {
         const ch = state.boss.chains[i];
-        vesica(
-          ctx,
-          this.toX(ch.x),
-          this.toY(ch.y),
-          ppu * 0.35,
-          this.time,
-          ch.broken ? GROVE.moss : GROVE.amber,
-          ch.broken ? 0.35 : 0.9,
-        );
+        ctx.fillStyle = ch.broken ? GROVE.moss : GROVE.amber;
+        ctx.globalAlpha = ch.broken ? 0.35 : 0.9;
+        ctx.beginPath();
+        ctx.arc(this.toX(ch.x), this.toY(ch.y), ppu * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
       }
     }
 
@@ -933,6 +927,21 @@ export class SacredRenderer implements RendererModulePort {
     if (!this.onScreen(p1x, p1y)) this.edgeHint(p1x, p1y, 'IMPULSE');
   }
 
+  private drawPickupMotif(dt: number): void {
+    if (this.pickups.length === 0) return;
+    const ctx = this.ctx;
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const p = this.pickups[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        this.pickups.splice(i, 1);
+        continue;
+      }
+      const a = p.life / 0.85;
+      seedOfLife(ctx, this.toX(p.x), this.toY(p.y), this.ppu * (0.35 + (1 - a) * 0.45), GROVE.gold, a * 0.85, this.time * 0.4);
+    }
+  }
+
   private onScreen(wx: number, wy: number): boolean {
     const x = this.toX(wx);
     const y = this.toY(wy);
@@ -943,7 +952,10 @@ export class SacredRenderer implements RendererModulePort {
     if (this.onScreen(wx, wy)) return;
     const x = clamp(this.toX(wx), 24 * this.dpr, this.physW - 24 * this.dpr);
     const y = clamp(this.toY(wy), 24 * this.dpr, this.physH - 24 * this.dpr);
-    vesica(this.ctx, x, y, 10 * this.dpr, 0, label === 'IMPULSE' ? GROVE.pink : GROVE.emerald, 0.9);
+    this.ctx.fillStyle = label === 'IMPULSE' ? GROVE.pink : GROVE.emerald;
+    this.ctx.beginPath();
+    this.ctx.arc(x, y, 7 * this.dpr, 0, Math.PI * 2);
+    this.ctx.fill();
   }
 
   private drawMotes(dt: number): void {
